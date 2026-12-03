@@ -1,3 +1,5 @@
+import { canonicalJson } from "./canonical-json.js";
+
 export interface StoredProof {
   amount: string;
   id: string;
@@ -46,9 +48,10 @@ export function createEmptyWallet(): WalletState {
 
 export function normalizeMintUrl(mintUrl: string): string {
   const url = new URL(mintUrl.trim());
-  if (url.protocol !== "https:" && url.hostname !== "localhost") {
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "localhost")) {
     throw new Error("Mint URL must use HTTPS");
   }
+  if (url.username || url.password) throw new Error("Mint URL must be credential-free");
   url.hash = "";
   url.search = "";
   url.pathname = url.pathname.replace(/\/+$/, "");
@@ -63,19 +66,72 @@ function asPositiveAmount(amount: string): bigint {
 }
 
 function validateProof(proof: StoredProof): void {
+  if (!proof || typeof proof.amount !== "string" || typeof proof.id !== "string" ||
+    typeof proof.secret !== "string" || typeof proof.C !== "string") {
+    throw new Error("Proof bearer-token fields have invalid types");
+  }
   asPositiveAmount(proof.amount);
   if (!proof.id || !proof.secret || !proof.C) {
     throw new Error("Proof is missing bearer-token fields");
   }
 }
 
+export function assertWalletState(value: unknown): asserts value is WalletState {
+  if (!value || typeof value !== "object") {
+    throw new Error("Wallet storage is corrupt");
+  }
+  const candidate = value as Partial<WalletState>;
+  if (candidate.version !== 1) {
+    throw new Error("Unsupported wallet schema version");
+  }
+  if (!Number.isSafeInteger(candidate.revision) || (candidate.revision ?? -1) < 0) {
+    throw new Error("Wallet storage has an invalid revision");
+  }
+  if (!Array.isArray(candidate.pockets)) {
+    throw new Error("Wallet storage has invalid pockets");
+  }
+  const pockets = new Set<string>();
+  const secrets = new Set<string>();
+  for (const pocket of candidate.pockets) {
+    if (
+      !pocket ||
+      typeof pocket.mintUrl !== "string" ||
+      typeof pocket.unit !== "string" ||
+      !Array.isArray(pocket.proofs)
+    ) {
+      throw new Error("Wallet storage has an invalid pocket");
+    }
+    const identity = `${pocket.mintUrl}|${pocket.unit}`;
+    if (normalizeMintUrl(pocket.mintUrl) !== pocket.mintUrl ||
+      !/^[a-z][a-z0-9_-]{0,15}$/.test(pocket.unit) || pockets.has(identity)) {
+      throw new Error("Wallet storage has non-canonical or duplicate pockets");
+    }
+    pockets.add(identity);
+    for (const proof of pocket.proofs) {
+      if (
+        !proof ||
+        typeof proof.amount !== "string" ||
+        !/^[1-9]\d*$/.test(proof.amount) ||
+        typeof proof.id !== "string" ||
+        typeof proof.secret !== "string" ||
+        typeof proof.C !== "string" || !proof.id || !proof.secret || !proof.C || secrets.has(proof.secret)
+      ) {
+        throw new Error("Wallet storage has an invalid or duplicate proof");
+      }
+      secrets.add(proof.secret);
+    }
+  }
+}
+
+
 export function addProofs(
   state: WalletState,
   input: WalletPocket
 ): WalletState {
+  assertWalletState(state);
   const mintUrl = normalizeMintUrl(input.mintUrl);
   const unit = input.unit.trim().toLowerCase();
-  if (!unit) {
+  if (!/^[a-z][a-z0-9_-]{0,15}$/.test(unit)) {
     throw new Error("Cashu unit is required");
   }
 
@@ -86,10 +142,17 @@ export function addProofs(
   const currentProofs = pocketIndex >= 0
     ? state.pockets[pocketIndex]?.proofs ?? []
     : [];
-  const seen = new Set(currentProofs.map((item) => item.secret));
+  const seen = new Map(state.pockets.flatMap(pocket => pocket.proofs.map(proof =>
+    [proof.secret, { proof, mintUrl: pocket.mintUrl, unit: pocket.unit }] as const)));
   const additions = input.proofs.filter((item) => {
-    if (seen.has(item.secret)) return false;
-    seen.add(item.secret);
+    const existing = seen.get(item.secret);
+    if (existing) {
+      if (existing.mintUrl !== mintUrl || existing.unit !== unit || canonicalJson(existing.proof) !== canonicalJson(item)) {
+        throw new Error("Wallet proof secret has conflicting data or pocket identity");
+      }
+      return false;
+    }
+    seen.set(item.secret, { proof: item, mintUrl, unit });
     return true;
   });
 
@@ -115,6 +178,7 @@ export function replaceProofs(
   state: WalletState,
   input: WalletPocket & { spentSecrets: string[] }
 ): WalletState {
+  assertWalletState(state);
   const mintUrl = normalizeMintUrl(input.mintUrl);
   const unit = input.unit.trim().toLowerCase();
   if (!unit) throw new Error("Cashu unit is required");
@@ -147,7 +211,9 @@ export function replaceProofs(
   if (nextProofs.length === 0) pockets.splice(pocketIndex, 1);
   else pockets[pocketIndex] = { mintUrl, unit, proofs: nextProofs };
 
-  return { version: 1, revision: state.revision + 1, pockets };
+  const next: WalletState = { version: 1, revision: state.revision + 1, pockets };
+  assertWalletState(next);
+  return next;
 }
 
 function sumProofs(proofs: StoredProof[]): string {
@@ -157,6 +223,7 @@ function sumProofs(proofs: StoredProof[]): string {
 }
 
 export function getWalletView(state: WalletState): WalletView {
+  assertWalletState(state);
   const pockets = state.pockets
     .map<WalletPocketView>((pocket) => ({
       mintUrl: pocket.mintUrl,

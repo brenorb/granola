@@ -8,6 +8,24 @@ import {
 } from "./wallet-repository.js";
 
 describe("wallet repository", () => {
+  it.each(["pocket", "proof", "unit", "mint", "id", "secret", "C"] as const)(
+    "rejects noncanonical or duplicate %s identities on save and load", async field => {
+      const driver = new MemoryStorageDriver();
+      const repository = new WalletRepository(driver);
+      const state = addProofs(createEmptyWallet(), { mintUrl: "https://mint.test", unit: "sat",
+        proofs: [{ amount: "1", id: "keyset", secret: "offline-proof-marker", C: "offline-point-marker" }] });
+      const pocket = state.pockets[0]!;
+      if (field === "pocket") state.pockets.push(structuredClone(pocket));
+      else if (field === "proof") pocket.proofs.push(structuredClone(pocket.proofs[0]!));
+      else if (field === "unit") pocket.unit = "SAT";
+      else if (field === "mint") pocket.mintUrl += "/";
+      else pocket.proofs[0]![field] = "";
+      await expect(repository.save(state)).rejects.toThrow();
+      await driver.set("granola.wallet.v1", state);
+      await expect(repository.load()).rejects.toThrow();
+    }
+  );
+
   it("commits wallet and quote writes together and aborts if either put throws", async () => {
     const put = vi.fn();
     const transactions: Array<{ oncomplete?: () => void; onabort?: () => void; abort: () => void }> = [];

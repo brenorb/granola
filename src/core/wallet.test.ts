@@ -16,6 +16,20 @@ const proof = (amount: number, id: string, secret: string): StoredProof => ({
 });
 
 describe("wallet domain", () => {
+  it("rejects changed proof data and cross-pocket reuse rather than silently deduplicating", () => {
+    const original = proof(8, "keyset", "same-secret");
+    const pocket = { mintUrl: "https://mint.test", unit: "sat", proofs: [original] };
+    const state = addProofs(createEmptyWallet(), pocket);
+    for (const changed of [{ ...original, amount: "9" }, { ...original, C: "changed-point" }]) {
+      expect(() => addProofs(state, { ...pocket, proofs: [changed] })).toThrow(/conflicting/);
+    }
+    expect(() => addProofs(state, { ...pocket, mintUrl: "https://other.test" })).toThrow(/pocket/);
+    expect(() => replaceProofs(state, {
+      ...pocket, spentSecrets: [original.secret], proofs: [{ ...original, id: "", secret: "new-secret" }]
+    })).toThrow(/missing/);
+    expect(getWalletView(state).balances[0]?.amount).toBe("8");
+  });
+
   it("groups balances by unit and mint without converting currencies", () => {
     let state = createEmptyWallet();
     state = addProofs(state, {

@@ -19,7 +19,7 @@ evidence; a passing suite alone does not close an item.
 | I11 | Open | Release no-funds terminal maker ownership. |
 | I12 | Open | Cross-context coordination without native Web Locks. |
 | I13 | Open | Enforce SDK/repository mutation ownership. Import requests now serialize internally; other mutation paths still need review. |
-| I14 | Open | Semantic wallet validation and duplicate/collision rejection. |
+| I14 | Fixed | One semantic validator guards wallet load/save/views; pocket and global proof identities are canonical/unique. Exact duplicates are idempotent; changed data/cross-pocket collisions reject. Storage and domain regressions cover each boundary. |
 | I15 | Open | Immutable accepted terms, side and keys. Original order expiry is now immutable. |
 | I16 | Open | Terminal-state consistency on storage restoration. |
 | I17 | Open | Consistent private-store encryption and plaintext migration cleanup. |

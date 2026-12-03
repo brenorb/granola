@@ -1,4 +1,4 @@
-import { createEmptyWallet, type WalletState } from "../core/wallet.js";
+import { assertWalletState, createEmptyWallet, type WalletState } from "../core/wallet.js";
 
 const WALLET_KEY = "granola.wallet.v1";
 
@@ -15,43 +15,6 @@ export interface AtomicStorageDriver extends StorageDriver {
   setMany(entries: readonly StorageEntry[]): Promise<void>;
 }
 
-function assertWalletState(value: unknown): asserts value is WalletState {
-  if (!value || typeof value !== "object") {
-    throw new Error("Wallet storage is corrupt");
-  }
-  const candidate = value as Partial<WalletState>;
-  if (candidate.version !== 1) {
-    throw new Error(`Unsupported wallet schema version: ${String(candidate.version)}`);
-  }
-  if (!Number.isSafeInteger(candidate.revision) || (candidate.revision ?? -1) < 0) {
-    throw new Error("Wallet storage has an invalid revision");
-  }
-  if (!Array.isArray(candidate.pockets)) {
-    throw new Error("Wallet storage has invalid pockets");
-  }
-  for (const pocket of candidate.pockets) {
-    if (
-      !pocket ||
-      typeof pocket.mintUrl !== "string" ||
-      typeof pocket.unit !== "string" ||
-      !Array.isArray(pocket.proofs)
-    ) {
-      throw new Error("Wallet storage has an invalid pocket");
-    }
-    for (const proof of pocket.proofs) {
-      if (
-        !proof ||
-        typeof proof.amount !== "string" ||
-        !/^[1-9]\d*$/.test(proof.amount) ||
-        typeof proof.id !== "string" ||
-        typeof proof.secret !== "string" ||
-        typeof proof.C !== "string"
-      ) {
-        throw new Error("Wallet storage has an invalid proof");
-      }
-    }
-  }
-}
 
 export class WalletRepository {
   constructor(private readonly driver: StorageDriver) {}

@@ -2,6 +2,12 @@
 
 Granola’s browser wallet is a test harness, not a production wallet.
 
+Wallet load/save and public balance views share semantic validation: pockets have
+canonical mint/unit identities, proof fields are complete, and proof secrets are
+globally unique. Repeated exact imports are idempotent; changed proof data or a
+secret reused in another pocket is rejected. Invalid snapshots remain stored for
+recovery instead of being silently normalized or counted toward the balance.
+
 - `https://testnut.cashu.space` is the configured default fake mint. Granola
   checks supported issuance methods and units at runtime.
 - `https://testnut.cashudevkit.org` is the configured USD test mint. Its current
