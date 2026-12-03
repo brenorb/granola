@@ -391,7 +391,7 @@ export class CashuTradeClient {
     const change = toPocket(artifact.mintUrl, artifact.unit, newChangeProofs);
     const lockedPocket = toPocket(artifact.mintUrl, artifact.unit, completed.lockedProofs);
     const lockedToken = this.dependencies.encodeToken(lockedPocket);
-    const opened = await this.openValidated(lockedToken, expected);
+    const opened = await this.openValidated(lockedToken, expected, "redemption");
     return { change, lockedToken, summary: opened.summary };
   }
 
@@ -410,7 +410,7 @@ export class CashuTradeClient {
     now: number;
     claimCutoff: number;
   }): Promise<PreparedTradeOperation> {
-    const opened = await this.openValidated(input.token, input.expected);
+    const opened = await this.openValidated(input.token, input.expected, "redemption");
     assertTrade(Number.isSafeInteger(input.claimCutoff) && input.claimCutoff >= 0 &&
       input.claimCutoff <= input.expected.locktime - 120, "claim-cutoff");
     const preview = await prepareHtlcClaim(opened.wallet, {
@@ -446,7 +446,7 @@ export class CashuTradeClient {
     now: number;
     expiryGrace?: number;
   }): Promise<PreparedTradeOperation> {
-    const opened = await this.openValidated(input.token, input.expected);
+    const opened = await this.openValidated(input.token, input.expected, "redemption");
     const preview = await prepareHtlcRefund(opened.wallet, {
       lockedProofs: opened.proofs,
       refundPrivateKey: input.refundPrivateKey,
@@ -588,6 +588,7 @@ export class CashuTradeClient {
       witness: null
     }));
     validateHtlcLock({
+      purpose: "redemption",
       envelope: {
         mintUrl: opened.metadata.mintUrl,
         unit: opened.metadata.unit,
@@ -601,13 +602,14 @@ export class CashuTradeClient {
     });
   }
 
-  private async openValidated(token: string, expected: ExpectedHtlcLock): Promise<OpenedLock> {
+  private async openValidated(token: string, expected: ExpectedHtlcLock, purpose: "admission" | "redemption" = "admission"): Promise<OpenedLock> {
     const opened = await this.openToken(token);
     const [live, commitment] = await Promise.all([
       this.dependencies.snapshot(opened.wallet, opened.proofs),
       this.dependencies.commitment(token)
     ]);
     const validated = validateHtlcLock({
+      purpose,
       envelope: {
         mintUrl: opened.metadata.mintUrl,
         unit: opened.metadata.unit,

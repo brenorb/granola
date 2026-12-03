@@ -17,6 +17,11 @@ chosen cutoff is part of its immutable prepared artifact and commitment. A lost
 response can still restore accepted outputs after the cutoff; it cannot submit
 a new late claim or lock. Refund submission likewise checks current eligibility.
 
+Inactive input keysets remain valid for redemption, refund preparation, output
+restoration and spent observation. New incoming-lock admission still requires an
+active keyset. The SDK chooses an active output keyset when preparing redemption;
+the original input mint/keyset and all signature/lock checks remain bound.
+
 ## Refund waiting
 
 After entering recovery, a session waiting for its refund deadline is idle.

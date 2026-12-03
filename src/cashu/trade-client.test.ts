@@ -345,6 +345,32 @@ describe("CashuTradeClient durable outgoing locks", () => {
 });
 
 describe("incoming lock validation and settlement", () => {
+  it("redeems and observes an old inactive input keyset while rejecting new admission", async () => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const rotated = snapshot(h.locked);
+    rotated.keyset.active = false;
+    h.setSnapshot(rotated);
+    await expect(h.client.validateIncomingLock("synthetic-encoded-lock", expected(material.hash)))
+      .rejects.toThrow(/keyset-inactive/);
+    vi.mocked(h.wallet.prepareSwapToReceive).mockImplementation(async proofs => ({
+      amount: Amount.from(10), fees: Amount.from(1), keysetId: "rotated-output-keyset",
+      inputs: proofs as Proof[], keepOutputs: [OutputData.createSingleRandomData(10, "rotated-output-keyset")]
+    }));
+    const claim = await h.client.prepareClaim({
+      token: "synthetic-encoded-lock", expected: expected(material.hash), preimage: material.preimage,
+      settlementPrivateKey: "synthetic-key-handle", now: 1400, claimCutoff: 1480
+    });
+    expect(claim.preview.keysetId).toBe("rotated-output-keyset");
+    expect(claim.expected).toMatchObject({ mintUrl, unit: "sat" });
+    expect(claim.spentSecrets.every(secret => h.locked.some(proof => proof.secret === secret))).toBe(true);
+    await expect(h.client.prepareRefund({
+      token: "synthetic-encoded-lock", expected: expected(material.hash),
+      refundPrivateKey: "synthetic-refund-handle", locktime: 2200, now: 2261, expiryGrace: 60
+    })).resolves.toMatchObject({ kind: "refund" });
+    await expect(h.client.observeSpentInternal("synthetic-encoded-lock", expected(material.hash), "cd".repeat(32)))
+      .resolves.toMatchObject({ status: "UNSPENT" });
+  });
   it.each(["claim", "outgoing-lock"] as const)("rechecks the %s cutoff after awaited restoration", async kind => {
     const material = createHtlcMaterial();
     const h = harness(material.hash);

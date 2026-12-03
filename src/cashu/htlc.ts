@@ -134,6 +134,7 @@ export interface ExpectedHtlcLock {
 }
 
 export interface HtlcValidationInput {
+  purpose?: "admission" | "redemption";
   envelope: HtlcLockEnvelope;
   expected: ExpectedHtlcLock;
   capabilities: HtlcCapabilities;
@@ -343,7 +344,7 @@ export function validateHtlcLock(input: HtlcValidationInput): HtlcValidationSumm
   assertInvariant(capabilities.nut14, "nut14");
   assertInvariant(envelope.proofs.length > 0, "proofs-empty");
 
-  assertInvariant(keyset.active, "keyset-inactive");
+  if (input.purpose !== "redemption") assertInvariant(keyset.active, "keyset-inactive");
   assertInvariant(keyset.id.length > 0, "keyset-id");
   assertInvariant(canonicalUnit(keyset.unit) === unit, "keyset-unit");
   assertInvariant(

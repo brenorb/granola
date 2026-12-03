@@ -15,7 +15,7 @@ evidence; a passing suite alone does not close an item.
 | I07 | Fixed | Recovery runtime and resumption do not await relay probes or subscriptions. Stalled/failed probe and subscription regressions. |
 | I08 | Fixed | Rejected startup promises clear; relay probes retry independently. Runtime retry regression. |
 | I09 | Open | Proof authenticity independent of UNSPENT status. |
-| I10 | Open | Redemption and recovery across keyset rotation. |
+| I10 | Fixed | Explicit admission/redemption validation separates active output issuance from old input redemption. Rotation regression covers claim/refund preparation, spend observation, and rejection of new inactive-keyset admission. |
 | I11 | Open | Release no-funds terminal maker ownership. |
 | I12 | Open | Cross-context coordination without native Web Locks. |
 | I13 | Open | Enforce SDK/repository mutation ownership. Import requests now serialize internally; other mutation paths still need review. |
