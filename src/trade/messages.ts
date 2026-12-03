@@ -1,4 +1,6 @@
-import { CANONICAL_INTEGER_TEXT, boundedUrlText } from "../core/resource-limits.js";
+import { CANONICAL_INTEGER_TEXT, RESOURCE_LIMITS, boundedUrlText, boundedJsonBytes, boundedTextBytes } from "../core/resource-limits.js";
+import { eventBytes } from "../nostr/event-budget.js";
+import { checkJsonWork } from "../core/http-budget.js";
 import {
   finalizeEvent,
   generateSecretKey,
@@ -311,6 +313,7 @@ function requiredString(value: unknown, label: string, pattern?: RegExp): string
 }
 
 async function assertMessage(value: unknown): Promise<GranolaTradeMessage> {
+  boundedJsonBytes(value, RESOURCE_LIMITS.eventContentBytes);
   const message = record(value, "Granola message");
   const hasTerms = Object.hasOwn(message, "terms");
   exactKeys(message, [
@@ -408,6 +411,11 @@ function exactTagArrays(actual: string[][], expected: string[][], label: string)
 function parseSignedEvent(value: unknown, label: string): SignedNostrEvent {
   const event = record(value, label);
   exactKeys(event, ["id", "pubkey", "created_at", "kind", "tags", "content", "sig"], label);
+  if (label === "Outer event" && typeof event.content === "string") {
+    try { boundedTextBytes(event.content, MAX_ENCODED_TRADE_BYTES); }
+    catch { throw new Error("Outer encoded payload exceeds the 32 KiB Granola limit"); }
+  }
+  eventBytes(event);
   requiredString(event.id, `${label} ID`, HEX_32);
   requiredString(event.pubkey, `${label} pubkey`, HEX_32);
   requiredString(event.sig, `${label} signature`, /^[0-9a-f]{128}$/);
@@ -433,6 +441,7 @@ function verifyFresh(event: SignedNostrEvent): boolean {
 }
 
 function parseRumor(value: unknown): UnsignedRumor {
+  boundedJsonBytes(value, RESOURCE_LIMITS.eventBytes);
   const rumor = record(value, "Rumor");
   exactKeys(rumor, ["id", "pubkey", "created_at", "kind", "tags", "content"], "Rumor");
   requiredString(rumor.id, "Rumor ID", HEX_32);
@@ -526,9 +535,6 @@ async function unwrapTradeMessageInternal(
   }
   const recipient = getPublicKey(recipientSecretKey);
   const outer = parseSignedEvent(outerValue, "Outer event");
-  if (utf8.encode(outer.content).length > MAX_ENCODED_TRADE_BYTES) {
-    throw new Error("Outer encoded payload exceeds the 32 KiB Granola limit");
-  }
   if (outer.kind !== 1059 || !verifyFresh(outer)) throw new Error("Outer event signature or kind is invalid");
   if (outer.pubkey === recipient) throw new Error("Outer one-time pubkey must differ from recipient");
   if (outer.tags.length !== 2) throw new Error("Outer recipient and expiration tags are required");
@@ -551,6 +557,7 @@ async function unwrapTradeMessageInternal(
       outer.content,
       nip44.v2.utils.getConversationKey(recipientSecretKey, outer.pubkey)
     );
+    checkJsonWork(plaintext);
     seal = parseSignedEvent(JSON.parse(plaintext), "Seal");
   } catch (error) {
     throw new Error("Outer payload decryption or seal parsing failed", { cause: error });
@@ -564,6 +571,7 @@ async function unwrapTradeMessageInternal(
       seal.content,
       nip44.v2.utils.getConversationKey(recipientSecretKey, seal.pubkey)
     );
+    checkJsonWork(plaintext);
     rumor = parseRumor(JSON.parse(plaintext));
   } catch (error) {
     throw new Error("Seal decryption or rumor parsing failed", { cause: error });
@@ -573,10 +581,12 @@ async function unwrapTradeMessageInternal(
 
   let parsed: unknown;
   try {
+    checkJsonWork(rumor.content);
     parsed = JSON.parse(rumor.content);
   } catch (error) {
     throw new Error("Granola plaintext is not valid JSON", { cause: error });
   }
+  boundedJsonBytes(parsed, RESOURCE_LIMITS.eventContentBytes);
   if (canonicalJson(parsed) !== rumor.content) throw new Error("Granola plaintext is not canonical JSON");
   const message = await assertMessage(parsed);
 

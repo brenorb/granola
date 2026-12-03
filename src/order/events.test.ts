@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
 
 import {
   createProjectionTemplate,
@@ -43,6 +44,23 @@ async function signed(
 }
 
 describe("order projection events", () => {
+  it("rejects oversized and deeply nested direct ingress before signature verification", async () => {
+    const valid = await signed();
+    const verify = vi.fn(() => true);
+    for (const event of [
+      { ...valid, content: "x".repeat(RESOURCE_LIMITS.eventContentBytes + 1) },
+      { ...valid, content: "[".repeat(65) + "0" + "]".repeat(65) },
+      { ...valid, tags: Array(RESOURCE_LIMITS.eventTags + 1).fill(["marker"]) }
+    ]) await expect(parseProjectionEvent(event, verify)).rejects.toThrow(ResourceLimitError);
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("bounds outgoing state before recursive canonical serialization", async () => {
+    const state = open();
+    const corrupt = Object.assign(state, { extra: { loop: null as unknown } });
+    corrupt.extra.loop = corrupt;
+    await expect(createProjectionTemplate(corrupt, maker)).rejects.toThrow(ResourceLimitError);
+  });
   it("uses validated signed order routing hints and ignores malformed optional hints", async () => {
     const projection = await signed();
     projection.tags.push(["inbox", "wss://inbox.example"]);

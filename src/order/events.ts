@@ -1,4 +1,6 @@
-import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
+import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS, boundedJsonBytes } from "../core/resource-limits.js";
+import { eventBytes } from "../nostr/event-budget.js";
+import { checkJsonWork } from "../core/http-budget.js";
 import { normalizeInboxListRelays } from "../nostr/inbox.js";
 import {
   createOrderState,
@@ -198,6 +200,8 @@ export async function createProjectionTemplate(
   createdAt: number = state.created_at,
   inboxRelays: readonly string[] = []
 ): Promise<UnsignedNostrEvent> {
+  boundedJsonBytes(state, RESOURCE_LIMITS.eventContentBytes);
+  state = parseCanonicalState(state);
   requireHex(makerPubkey, HEX_32, "Maker public key");
   if (
     !Number.isSafeInteger(createdAt) ||
@@ -228,6 +232,8 @@ export async function parseProjectionEvent(
   event: NostrEvent,
   verify: (event: NostrEvent) => boolean
 ): Promise<OrderRecord> {
+  eventBytes(event);
+  checkJsonWork(event.content);
   if (event.kind !== 30078) throw new Error("Event is not an order projection");
   requireHex(event.id, HEX_32, "Event ID");
   requireHex(event.pubkey, HEX_32, "Maker public key");
@@ -240,6 +246,7 @@ export async function parseProjectionEvent(
   } catch {
     throw new Error("Projection content is not valid JSON");
   }
+  boundedJsonBytes(decoded, RESOURCE_LIMITS.eventContentBytes);
   const state = parseCanonicalState(decoded);
   if (event.created_at < state.created_at) {
     throw new Error("Projection predates order creation");

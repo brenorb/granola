@@ -40,6 +40,12 @@ expansion. Orders accept at most eight requested-mint entries before normalizati
 or market-ID hashing, including direct indexing calls. URL expansion/padding and
 excessive-fanout regressions cover those boundaries.
 
+Direct order-projection ingress and private-message parsing enforce event/JSON
+budgets before signature hashing or recursive canonical serialization, including
+custom transport paths. Outgoing state and capacity previews reject cycles and
+excessive nesting before serialization. Regressions cover pre-verification
+rejection and a valid signed envelope carrying excessively nested plaintext.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,

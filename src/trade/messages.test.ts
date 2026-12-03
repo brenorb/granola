@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { finalizeEvent, getPublicKey, nip44 } from "nostr-tools";
+import { finalizeEvent, getEventHash, getPublicKey, nip44 } from "nostr-tools";
+import { ResourceLimitError } from "../core/resource-limits.js";
 import { assertTradeMessageCapacity, MAX_ENCODED_TRADE_BYTES } from "./message-capacity.js";
 
 import {
@@ -88,6 +89,25 @@ function expected(message: GranolaTradeMessage, extra: Partial<Parameters<typeof
 }
 
 describe("strict Granola NIP-17 messages", () => {
+  it("bounds cyclic and deeply nested bodies before outgoing canonical serialization", async () => {
+    const body = { loop: null as unknown };
+    body.loop = body;
+    const message = await proposal({ body: body as GranolaTradeMessage["body"] });
+    await expect(createTradeRumor(message, takerKey)).rejects.toThrow(ResourceLimitError);
+    expect(() => assertTradeMessageCapacity(message)).toThrow(ResourceLimitError);
+  });
+
+  it("bounds decrypted JSON structure from an otherwise valid signed envelope", async () => {
+    let body: unknown = 0;
+    for (let i = 0; i < 65; i++) body = [body];
+    const message = await proposal();
+    const normal = await createTradeRumor(message, takerKey);
+    const nested = { ...normal, content: JSON.stringify({ ...message, body }) };
+    nested.id = getEventHash(nested);
+    const { wrapper } = wrapTradeRumor(nested, takerKey, wrapOptions(wrapperKeyA, 10));
+    await expect(unwrapTradeMessage(wrapper, makerKey, expected(message))).rejects.toThrow("plaintext is not valid JSON");
+  });
+
   it("rejects oversized financial values and counters while preserving scalar/hash strings", async () => {
     await expect(termsHash({ ...terms, base_amount: "9".repeat(33) })).rejects.toThrow("canonical positive integer");
     for (const field of ["sequence", "order_revision"] as const) {
