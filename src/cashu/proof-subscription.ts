@@ -1,4 +1,5 @@
-import { CheckStateEnum, hashToCurve, type Proof, type Wallet } from "@cashu/cashu-ts";
+import { CheckStateEnum, hashToCurve, injectWebSocketImpl, type Proof, type Wallet } from "@cashu/cashu-ts";
+import { boundedWebSocketImplementation } from "../nostr/bounded-websocket.js";
 
 /** Notifications schedule a fresh NUT-07 check; they never establish settlement evidence. */
 export async function waitForProofsSpent(wallet: Wallet, proofs: Proof[]): Promise<void> {
@@ -7,6 +8,10 @@ export async function waitForProofsSpent(wallet: Wallet, proofs: Proof[]): Promi
     (entry) => entry?.unit === wallet.unit && Array.isArray(entry.commands) && entry.commands.includes("proof_state")
   );
   if (!supported || proofs.length === 0) return;
+  // The SDK's official injection point applies the same ingress budget as relay sockets.
+  // No WebSocket host means notifications are unavailable; fresh NUT-07 HTTP remains authoritative.
+  if (!globalThis.WebSocket) return;
+  injectWebSocketImpl(boundedWebSocketImplementation());
   const expected = new Set(proofs.map((proof) =>
     hashToCurve(new TextEncoder().encode(proof.secret)).toHex(true)
   ));

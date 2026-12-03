@@ -30,6 +30,12 @@ describe("bounded relay WebSocket input", () => {
     for (let i = 0; i < 4; i++) expect(budget.accept("x")).toBe(true);
     expect(budget.accept("x")).toBe(false);
   });
+  it("rejects excessive JSON nesting and numeric work before SDK parsing", () => {
+    const budget = new RelayWireBudget(() => 0, { ...limits, frameBytes: 1024, windowBytes: 4096 });
+    expect(budget.accept("[".repeat(65) + "0" + "]".repeat(65))).toBe(false);
+    expect(budget.accept('{"amount":' + "9".repeat(33) + "}")).toBe(false);
+    expect(budget.accept(JSON.stringify({ witness: "9".repeat(78) }))).toBe(true);
+  });
   it("bounds concurrent sockets and releases capacity on close or constructor failure", () => {
     const Socket = boundedWebSocketImplementation(TestWebSocket as unknown as typeof WebSocket, new RelayWireBudget(() => 0, { ...limits, sockets: 1 }));
     TestWebSocket.failConstruction = true;

@@ -1,4 +1,5 @@
 import { ResourceLimitError, boundedTextBytes } from "../core/resource-limits.js";
+import { checkJsonWork } from "../core/http-budget.js";
 
 export interface RelayWireLimits {
   frameBytes: number;
@@ -12,7 +13,7 @@ export const RELAY_WIRE_LIMITS: Readonly<RelayWireLimits> = Object.freeze({
   frameBytes: 64 * 1024, windowBytes: 8 * 1024 * 1024, windowFrames: 4096, windowMs: 10_000, sockets: 64, connectTimeoutMs: 8000
 });
 
-/** Shared across public pools and private inbox connections, before SDK JSON parsing. */
+/** Shared across public/private relay and mint connections, before SDK JSON parsing. */
 export class RelayWireBudget {
   private active = 0;
   private windowStart = 0;
@@ -39,6 +40,7 @@ export class RelayWireBudget {
     try { bytes = boundedTextBytes(data, this.limits.frameBytes); } catch { return false; }
     if (this.bytes + bytes > this.limits.windowBytes) return false;
     this.bytes += bytes;
+    try { checkJsonWork(data); } catch { return false; }
     return true;
   }
 
