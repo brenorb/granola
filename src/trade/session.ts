@@ -1,4 +1,5 @@
 import { getPublicKey } from "nostr-tools/pure";
+import { bothLegsSpent } from "./coordinator-plan.js";
 
 import type { PreparedTradeOperation } from "../cashu/trade-client.js";
 import type { ExpectedHtlcLock } from "../cashu/htlc.js";
@@ -273,6 +274,10 @@ function localNostrPubkey(session: TradeSession): string | null {
 }
 
 export function publicTradeView(session: TradeSession): PublicTradeView {
+  if (session.phase === "filled" && (!bothLegsSpent(session) ||
+    session.privateState.transcript.choreography.phase !== "settled")) {
+    throw new Error("Filled trade lacks complete mint evidence");
+  }
   const participants = session.privateState.transcript.choreography.participants;
   const localPubkey = localNostrPubkey(session);
   const counterpartyNostrPubkey = session.role === "maker"

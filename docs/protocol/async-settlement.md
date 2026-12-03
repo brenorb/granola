@@ -39,6 +39,11 @@ and never permits discarding prepared inputs or outputs.
 
 ## Refund waiting
 
+Filled snapshots are accepted only with matching SPENT observations for both
+legs, settled choreography and reconciled financial journals. A public view also
+rejects an unevidenced filled marker. Signed announcements alone cannot make a
+restored session financially complete.
+
 After entering recovery, a session waiting for its refund deadline is idle.
 Advancing it before eligibility leaves its revision unchanged. The browser
 waits for a settlement signal or the five-second watchdog before retrying;

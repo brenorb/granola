@@ -21,7 +21,7 @@ evidence; a passing suite alone does not close an item.
 | I13 | Open | Enforce SDK/repository mutation ownership. Import requests now serialize internally; other mutation paths still need review. |
 | I14 | Fixed | One semantic validator guards wallet load/save/views; pocket and global proof identities are canonical/unique. Exact duplicates are idempotent; changed data/cross-pocket collisions reject. Storage and domain regressions cover each boundary. |
 | I15 | Open | Immutable accepted terms, side and keys. Original order expiry is now immutable. |
-| I16 | Open | Terminal-state consistency on storage restoration. |
+| I16 | Fixed | Filled snapshots require both matching mint spends, settled choreography and reconciled journals. Save/load and public-view regressions reject an announced but unevidenced fill; evidenced recovery completion still persists. |
 | I17 | Open | Consistent private-store encryption and plaintext migration cleanup. |
 | I18 | Open | Redact untrusted errors at every public boundary. |
 | I19 | Open | Aggregate resource and retention budgets. |

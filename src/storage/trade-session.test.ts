@@ -456,7 +456,7 @@ describe("trade session v2 repository", () => {
     next.updatedAt++;
     next.phase = "filled";
     next.privateState.transcript.choreography.phase = "settled";
-    await expect(repository.save(next, recovering.revision)).rejects.toThrow(/phase/i);
+    await expect(repository.save(next, recovering.revision)).rejects.toThrow(/mint evidence/i);
     for (const leg of ["base", "quote"] as const) {
       const evidence = next.evidence.legs[leg];
       evidence.mintState = "SPENT";
@@ -617,7 +617,7 @@ describe("trade session v2 repository", () => {
     expect(restored).not.toBe(session);
   });
 
-  it("round-trips a taker settlement while its announced fill awaits relay verification", async () => {
+  it("rejects a filled snapshot without mint evidence even if a fill was announced", async () => {
     const repository = new TradeSessionRepository(new MemoryStorageDriver());
     const awaitingVerification = structuredClone(session);
     awaitingVerification.role = "taker";
@@ -629,10 +629,11 @@ describe("trade session v2 repository", () => {
     awaitingVerification.privateState.cashuOperation = null;
     awaitingVerification.privateState.transcript.choreography.phase = "settled";
 
-    await repository.save(awaitingVerification, null);
-
-    expect(await repository.get(awaitingVerification.sessionId))
-      .toEqual(awaitingVerification);
+    await expect(repository.save(awaitingVerification, null)).rejects.toThrow(/mint evidence/);
+    const driver = new MemoryStorageDriver();
+    await driver.set("granola.trade-sessions.v2", [awaitingVerification]);
+    await expect(new TradeSessionRepository(driver).get(awaitingVerification.sessionId)).rejects.toThrow(/mint evidence/);
+    expect(() => publicTradeView(awaitingVerification)).toThrow(/mint evidence/);
   });
 
   it("round-trips SPENT evidence only when it is bound to a matching private observation", async () => {

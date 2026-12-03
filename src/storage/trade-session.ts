@@ -1539,6 +1539,14 @@ function assertSession(value: unknown): asserts value is TradeSession {
   validatePrivateLeg(privateQuote);
   validateObservedEvidence(evidenceLegs.base, privateBase);
   validateObservedEvidence(evidenceLegs.quote, privateQuote);
+  if (session.phase === "filled" && (!bothLegsSpent(session as unknown as TradeSession) ||
+    transcript.choreography.phase !== "settled" || privateState.pendingIncoming !== null ||
+    privateState.outbox !== null ||
+    (privateState.cashuOperation !== null && privateState.cashuOperation.status !== "wallet_applied") ||
+    (recoveryOperation && recoveryOperation.status !== "wallet_applied" &&
+      !(privateState.recoveryOperation as { cancelled: boolean }).cancelled))) {
+    throw new Error("Filled trade lacks complete mint evidence and reconciled journals");
+  }
   for (const [legName, evidenceLeg, privateLeg] of [
     ["base", evidenceLegs.base as TradeLegEvidence, privateBase as PrivateLegJournal],
     ["quote", evidenceLegs.quote as TradeLegEvidence, privateQuote as PrivateLegJournal]
