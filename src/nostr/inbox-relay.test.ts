@@ -58,6 +58,33 @@ class FakeConnection implements InboxRelayConnection {
 }
 
 describe("nostr-tools inbox relay port", () => {
+  it("bounds NIP-11 response work and retries after rejection", async () => {
+    const fetcher = vi.fn(async () => new Response(" ".repeat(256 * 1024 + 1)));
+    const port = new NostrToolsInboxRelayPort(async () => new FakeConnection(), fetcher);
+    await expect(port.info(relayUrl)).rejects.toThrow(ResourceLimitError);
+    fetcher.mockImplementation(async () => new Response(JSON.stringify({ supported_nips: Array(4097).fill(42) })));
+    await expect(port.info(relayUrl)).rejects.toThrow(ResourceLimitError);
+    fetcher.mockImplementation(async () => new Response(JSON.stringify({ supported_nips: [42] })));
+    await expect(port.info(relayUrl)).resolves.toEqual({ supportedNips: [42], authRequired: false });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it("expires capability evidence and bounds retained relay documents", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ supported_nips: [42] })));
+    const port = new NostrToolsInboxRelayPort(async () => new FakeConnection(), fetcher);
+    try {
+      for (let i = 0; i < 33; i++) await port.info(`wss://relay-${i}.invalid`);
+      await port.info("wss://relay-32.invalid");
+      expect(fetcher).toHaveBeenCalledTimes(33);
+      await port.info("wss://relay-0.invalid");
+      expect(fetcher).toHaveBeenCalledTimes(34);
+      clock.mockReturnValue(60_001);
+      await port.info("wss://relay-0.invalid");
+      expect(fetcher).toHaveBeenCalledTimes(35);
+    } finally { clock.mockRestore(); }
+  });
+
   it("rejects oversized query snapshots and still settles when subscription cleanup throws", async () => {
     const connection = new FakeConnection();
     const close = vi.spyOn(connection, "close");
@@ -82,7 +109,7 @@ describe("nostr-tools inbox relay port", () => {
     let signal: AbortSignal | null | undefined;
     const port = new NostrToolsInboxRelayPort(() => new Promise(resolve => { connect = resolve; }), async (_url, init) => {
       signal = init?.signal;
-      return { ok: true, json: () => new Promise(() => undefined) } as unknown as Response;
+      return { ok: true, text: () => new Promise(() => undefined) } as unknown as Response;
     }, 20);
     try {
       const rejected = expect(port.publish(relayUrl, event(), vi.fn())).rejects.toThrow(/timed out/);

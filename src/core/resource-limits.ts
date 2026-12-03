@@ -46,10 +46,18 @@ export function boundedJsonBytes(value: unknown, maxBytes: number): number {
     } else if (current === null || typeof current === "boolean" || typeof current === "number") {
       if (typeof current === "number" && !Number.isFinite(current)) throw new ResourceLimitError();
       bytes += String(current).length;
+    } else if (typeof current === "bigint") {
+      const digits = current.toString();
+      if (digits.replace(/^-/, "").length > RESOURCE_LIMITS.integerDigits) throw new ResourceLimitError();
+      bytes += digits.length;
     } else if (Array.isArray(current)) {
       if (current.length > RESOURCE_LIMITS.containerItems) throw new ResourceLimitError();
       bytes += 2 + Math.max(0, current.length - 1);
-      for (const value of current) pending.push({ value, depth: item.depth + 1 });
+      for (let index = 0; index < current.length; index++) {
+        const descriptor = Object.getOwnPropertyDescriptor(current, index);
+        if (!descriptor || !("value" in descriptor)) throw new ResourceLimitError();
+        pending.push({ value: descriptor.value, depth: item.depth + 1 });
+      }
     } else if (current && typeof current === "object") {
       const keys = Object.keys(current);
       if (keys.length > RESOURCE_LIMITS.containerItems) throw new ResourceLimitError();

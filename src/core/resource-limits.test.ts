@@ -16,6 +16,12 @@ describe("resource budgets", () => {
     const getter = vi.fn(() => "offline-private-marker");
     const value = Object.defineProperty({}, "value", { enumerable: true, get: getter });
     expect(() => boundedJsonBytes(value, 1000)).toThrow(ResourceLimitError);
+    const array = Object.defineProperty(["placeholder"], 0, { get: getter });
+    expect(() => boundedJsonBytes(array, 1000)).toThrow(ResourceLimitError);
     expect(getter).not.toHaveBeenCalled();
+  });
+  it("permits exact protocol integers but bounds their decimal work", () => {
+    expect(boundedJsonBytes({ amount: 9007199254740993n }, 100)).toBeLessThan(100);
+    expect(() => boundedJsonBytes({ amount: 10n ** 32n }, 100)).toThrow(ResourceLimitError);
   });
 });

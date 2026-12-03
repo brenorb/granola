@@ -1,13 +1,16 @@
 import { HttpResponseError, JSONInt, MintOperationError, NetworkError, RateLimitError,
   type RequestFn } from "@cashu/cashu-ts";
 import { withDeadline } from "../core/deadline.js";
+import { HTTP_LIMITS, checkJsonWork, readBoundedResponseText, withHttpSlot } from "../core/http-budget.js";
+import { ResourceLimitError, boundedJsonBytes } from "../core/resource-limits.js";
 
 export const MINT_REQUEST_TIMEOUT_MS = 10_000;
 
 /** SDK-compatible HTTP boundary. Retry belongs to the durable operation journal. */
 export const boundedMintRequest: RequestFn = async <T>(options: Parameters<RequestFn>[0]): Promise<T> => {
-  return withDeadline(async signal => {
+  return withHttpSlot(() => withDeadline(async signal => {
     let response: Response;
+    if (options.requestBody !== undefined) boundedJsonBytes(options.requestBody, HTTP_LIMITS.mintBytes);
     const body = options.requestBody === undefined ? undefined : JSONInt.stringify(options.requestBody);
     try {
       response = await fetch(options.endpoint, {
@@ -28,8 +31,15 @@ export const boundedMintRequest: RequestFn = async <T>(options: Parameters<Reque
       catch { /* Metadata callbacks cannot change financial request results. */ }
     }
     let value: unknown;
-    try { value = JSONInt.parse(await response.text()); }
-    catch { throw new HttpResponseError("Mint returned an invalid response", response.status); }
+    try {
+      const text = await readBoundedResponseText(response, HTTP_LIMITS.mintBytes, signal);
+      checkJsonWork(text);
+      value = JSONInt.parse(text);
+      boundedJsonBytes(value, HTTP_LIMITS.mintBytes);
+    } catch (error) {
+      if (error instanceof ResourceLimitError) throw error;
+      throw new HttpResponseError("Mint returned an invalid response", response.status);
+    }
     if (!response.ok) {
       if (response.status === 429) throw new RateLimitError("Mint rate limit reached",
         retryAfterMs !== undefined && Number.isFinite(retryAfterMs) ? retryAfterMs : undefined);
@@ -39,5 +49,5 @@ export const boundedMintRequest: RequestFn = async <T>(options: Parameters<Reque
     }
     return value as T;
   }, Math.min(options.requestTimeout ?? MINT_REQUEST_TIMEOUT_MS, MINT_REQUEST_TIMEOUT_MS),
-  "Mint request timed out", options.signal);
+  "Mint request timed out", options.signal));
 };

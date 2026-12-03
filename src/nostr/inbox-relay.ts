@@ -4,7 +4,8 @@ import { boundedWebSocketImplementation } from "./bounded-websocket.js";
 import { verifyBoundedEvent } from "./bounded-pool.js";
 import { withDeadline } from "../core/deadline.js";
 import { EventCollectionBudget, withinEventBudget } from "./event-budget.js";
-import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
+import { RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes } from "../core/resource-limits.js";
+import { HTTP_LIMITS, checkJsonWork, readBoundedResponseText, withHttpSlot } from "../core/http-budget.js";
 
 import { normalizePublicRelay } from "./relay.js";
 import type { NostrEvent } from "../order/events.js";
@@ -73,7 +74,7 @@ const defaultFactory: InboxRelayFactory = async relay => {
 };
 
 export class NostrToolsInboxRelayPort implements InboxRelayPort {
-  private readonly infoCache = new Map<string, InboxRelayCapabilities>();
+  private readonly infoCache = new Map<string, { value: InboxRelayCapabilities; at: number }>();
   private readonly warmConnectionsByRelay = new Map<string, Array<{
     result: Promise<InboxRelayConnection | null>;
     connection?: InboxRelayConnection | null;
@@ -173,15 +174,20 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
   }
 
   async info(relay: string): Promise<InboxRelayCapabilities> {
+    relay = normalizePublicRelay(relay);
     const cached = this.infoCache.get(relay);
-    if (cached) return structuredClone(cached);
-    const value: unknown = await withDeadline(async signal => {
+    if (cached && performance.now() - cached.at < 60_000) return structuredClone(cached.value);
+    const value: unknown = await withHttpSlot(() => withDeadline(async signal => {
       const response = await this.fetchInfo(nip11Url(relay), {
         headers: { Accept: "application/nostr+json" }, signal
       });
       if (!response.ok) throw new Error(`Inbox relay NIP-11 request failed with ${response.status}`);
-      return response.json();
-    }, this.queryTimeoutMs, "Inbox relay NIP-11 request timed out");
+      const text = await readBoundedResponseText(response, HTTP_LIMITS.infoBytes, signal);
+      checkJsonWork(text);
+      const value: unknown = JSON.parse(text);
+      boundedJsonBytes(value, HTTP_LIMITS.infoBytes);
+      return value;
+    }, this.queryTimeoutMs, "Inbox relay NIP-11 request timed out"));
     if (!value || typeof value !== "object") throw new Error("Inbox relay NIP-11 document is invalid");
     const document = value as {
       supported_nips?: unknown;
@@ -197,7 +203,9 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
       supportedNips: document.supported_nips as number[],
       authRequired: document.limitation?.auth_required === true
     };
-    this.infoCache.set(relay, capabilities);
+    this.infoCache.delete(relay);
+    while (this.infoCache.size >= 32) this.infoCache.delete(this.infoCache.keys().next().value!);
+    this.infoCache.set(relay, { value: capabilities, at: performance.now() });
     return structuredClone(capabilities);
   }
 
