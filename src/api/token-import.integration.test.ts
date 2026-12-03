@@ -1,7 +1,7 @@
 import { Amount, OutputData, type SwapPreview, type Proof } from "@cashu/cashu-ts";
 import { describe, expect, it, vi } from "vitest";
 import { CashuClient, type TokenSummary } from "../cashu/client.js";
-import { replaceProofs } from "../core/wallet.js";
+import { addProofs, replaceProofs } from "../core/wallet.js";
 import { TokenImportRepository } from "../storage/token-import-repository.js";
 import { MemoryStorageDriver, WalletRepository } from "../storage/wallet-repository.js";
 import { GranolaApi, QuoteRepository } from "./granola-api.js";
@@ -44,7 +44,7 @@ function setup(interruption?: Interruption) {
     getMintInfo: () => ({ isSupported: () => ({ supported: true }) }),
     prepareSwapToReceive: vi.fn(async () => ({
       amount: Amount.from(500), fees: Amount.from(0), keysetId,
-      inputs: [{ amount: Amount.from(500), id: keysetId, secret: crypto.randomUUID(), C: generator }],
+      inputs: [{ amount: Amount.from(500), id: keysetId, secret: crypto.randomUUID() as string, C: generator }],
       keepOutputs: [OutputData.createSingleRandomData(250, keysetId), OutputData.createSingleRandomData(250, keysetId)]
     })),
     completeSwap: vi.fn(async (preview: SwapPreview) => {
@@ -86,6 +86,37 @@ function setup(interruption?: Interruption) {
 }
 
 describe("durable token imports", () => {
+  it.each([undefined, "before mint", "after mint", "local commit", "after commit"] as const)(
+    "replaces wallet-owned inputs in a mixed import after %s", async interruption => {
+      const h = setup(interruption);
+      const inputs = [
+        { amount: Amount.from(250), id: keysetId, secret: "synthetic-owned-import", C: generator },
+        { amount: Amount.from(250), id: keysetId, secret: "synthetic-external-import", C: generator }
+      ];
+      const prepare = h.wallet.prepareSwapToReceive.getMockImplementation()!;
+      h.wallet.prepareSwapToReceive.mockImplementation(async () => ({ ...(await prepare()), inputs }));
+      const repository = new WalletRepository(h.driver);
+      await repository.save(addProofs(await repository.load(), {
+        mintUrl, unit: "sat", proofs: [
+          { ...inputs[0]!, amount: "250", dleq: { synthetic: true } },
+          { ...inputs[0]!, amount: "10", secret: "synthetic-untouched-import" }
+        ]
+      }));
+      if (interruption) {
+        await expect(h.api().receiveToken(token)).rejects.toBeInstanceOf(PublicOperationError);
+        await h.api().recoverTokenImports();
+      } else await h.api().receiveToken(token);
+      const state = await repository.load();
+      expect(state.pockets.flatMap(pocket => pocket.proofs).some(proof => proof.secret === inputs[0]!.secret)).toBe(false);
+      expect((await h.api().getState()).wallet.balances).toEqual([
+        { unit: "sat", amount: "510", mintCount: 1, proofCount: 3 }
+      ]);
+      await h.api().receiveToken(token);
+      expect((await h.api().getState()).wallet.balances[0]?.amount).toBe("510");
+      expect(h.wallet.prepareSwapToReceive).toHaveBeenCalledOnce();
+    }
+  );
+
   it("recovers a lost mint response from a full backup after deleting the original profile", async () => {
     const h = setup("after mint");
     await expect(h.api().receiveToken(token)).rejects.toBeInstanceOf(PublicOperationError);

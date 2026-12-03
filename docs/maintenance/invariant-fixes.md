@@ -84,3 +84,11 @@ Mint honesty, endpoint integrity, RNG integrity, storage survival, relay disclos
 and an online recovery actor remain explicit environmental assumptions. They are
 not unconditional client guarantees. Ambiguous submitted operations keep their
 exact journals and reservations until mint evidence resolves them.
+
+Token-import reconciliation removes matching wallet-owned inputs while crediting
+the exact replacement outputs and completion receipt atomically. Mixed imports
+leave unrelated proofs untouched; optional DLEQ metadata does not change input
+bearer identity. Regressions cover fresh imports, lost mint responses, and failures
+before and after the atomic wallet commit. Minimal receipts from older, already
+credited imports do not retain the input manifest; historical stale-input repair
+still needs separate handling.

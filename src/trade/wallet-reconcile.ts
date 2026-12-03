@@ -11,6 +11,29 @@ export interface PreparedProofReplacement extends WalletPocket {
   spentSecrets: string[];
 }
 
+/** An import can contain both external inputs and proofs already in this wallet. */
+export function reconcileTokenImport(
+  state: WalletState, inputs: WalletPocket, output: WalletPocket
+): WalletState {
+  const spent = new Set(inputs.proofs.map(proof => proof.secret));
+  for (const pocket of state.pockets) {
+    for (const proof of pocket.proofs) {
+      if (!spent.has(proof.secret)) continue;
+      const expected = inputs.proofs.find(input => input.secret === proof.secret)!;
+      // DLEQ metadata may be omitted by token encoders; bearer identity cannot change.
+      if (pocket.mintUrl !== normalizeMintUrl(inputs.mintUrl) || pocket.unit !== inputs.unit ||
+        proof.amount !== expected.amount || proof.id !== expected.id || proof.C !== expected.C) {
+        throw new Error("Token input conflicts with durable wallet proof");
+      }
+    }
+  }
+  const owned = state.pockets.flatMap(pocket => pocket.proofs)
+    .filter(proof => spent.has(proof.secret)).map(proof => proof.secret);
+  return owned.length
+    ? reconcileProofReplacement(state, { ...output, spentSecrets: owned })
+    : reconcileExactProofOutputs(state, output);
+}
+
 function sameProof(left: WalletPocket["proofs"][number], right: WalletPocket["proofs"][number]): boolean {
   return canonicalJson(left) === canonicalJson(right);
 }

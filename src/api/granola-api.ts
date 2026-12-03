@@ -7,6 +7,7 @@ import type {
   TokenSummary
 } from "../cashu/client.js";
 import { tokenFingerprint, type TokenReceiveCheckpoint } from "../cashu/client.js";
+import { tokenImportInputs } from "../cashu/import-inputs.js";
 import { TokenImportRepository } from "../storage/token-import-repository.js";
 import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
 import { loadPrivateValue } from "../storage/private-migration.js";
@@ -23,7 +24,7 @@ import type {
   AtomicStorageDriver,
   WalletRepository
 } from "../storage/wallet-repository.js";
-import { reconcileExactProofOutputs } from "../trade/wallet-reconcile.js";
+import { reconcileExactProofOutputs, reconcileTokenImport } from "../trade/wallet-reconcile.js";
 
 const QUOTE_KEY = "granola.quotes.v1";
 const ALLOWED_TEST_MINTS = new Set([
@@ -284,7 +285,7 @@ export class GranolaApi {
         amount !== pending.prepared.preview.amount) {
         throw new Error("Token import result does not match its durable checkpoint");
       }
-      const wallet = reconcileExactProofOutputs(await this.wallets.load(), batch);
+      const wallet = reconcileTokenImport(await this.wallets.load(), tokenImportInputs(pending.prepared), batch);
       await this.imports.credit(id, this.wallets, wallet);
       return this.getState();
     });
