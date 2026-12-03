@@ -46,6 +46,13 @@ custom transport paths. Outgoing state and capacity previews reject cycles and
 excessive nesting before serialization. Regressions cover pre-verification
 rejection and a valid signed envelope carrying excessively nested plaintext.
 
+The live transport buffer caps recipients (64), events (512), and bytes (2 MiB)
+in aggregate as well as 64 events per recipient. Overflow forces authenticated
+relay backfill instead of silently shifting away the oldest message. Buffer reads
+release capacity; no durable message cursor or financial journal advances from
+these hints. Signature verification uses a fresh snapshot before ID deduplication.
+Count/byte/recipient overflow and forged-cache-flag regressions exercise the path.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,

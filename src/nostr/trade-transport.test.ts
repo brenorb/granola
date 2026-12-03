@@ -10,7 +10,7 @@ import {
   type InboxRelayPort,
   type VerifiedInboxLiveProbeResult
 } from "./inbox.js";
-import { NostrTradeTransport } from "./trade-transport.js";
+import { LIVE_INBOX_RETENTION, NostrTradeTransport } from "./trade-transport.js";
 
 const key = (last: number): Uint8Array => {
   const value = new Uint8Array(32);
@@ -108,6 +108,65 @@ function finalizeGift(recipient: string): NostrEvent {
 }
 
 describe("Nostr trade transport", () => {
+  it("forces a full relay backfill on per-recipient overflow instead of discarding the oldest message", async () => {
+    const port = new MemoryInboxPort();
+    const transport = new NostrTradeTransport(port, discovery, inboxes, () => now, probeEvidence());
+    const recipient = getPublicKey(key(1));
+    const events = Array.from({ length: 65 }, (_, i) => finalizeEvent({
+      kind: 1059, created_at: now - 30, tags: [["p", recipient], ["expiration", String(now + 3600)]], content: `offline-notification-${i}`
+    }, key(9)));
+    port.events.set(inboxes[0]!, events);
+    for (const event of events) transport.bufferLiveEvent(recipient, event);
+    expect(transport.hasBufferedLiveEvent(recipient)).toBe(true);
+    expect((await transport.read(recipient, key(1), now - 60)).map(event => event.id)).toEqual(events.map(event => event.id));
+    expect(port.queries).toHaveLength(inboxes.length);
+    expect(transport.hasBufferedLiveEvent(recipient)).toBe(false);
+    port.queries.length = 0;
+    transport.bufferLiveEvent(recipient, events[0]!);
+    expect(await transport.read(recipient, key(1), now - 60)).toHaveLength(1);
+    expect(port.queries).toHaveLength(0);
+  });
+
+  it.each(["events", "bytes", "recipients"] as const)("bounds aggregate buffered %s and falls back without a missing notification", async limit => {
+    const port = new MemoryInboxPort();
+    const transport = new NostrTradeTransport(port, discovery, inboxes, () => now, probeEvidence());
+    const recipient = getPublicKey(key(1));
+    const others = limit === "events" ? 8 : limit === "bytes" ? 62 : LIVE_INBOX_RETENTION.recipients;
+    for (let i = 0; i < others; i++) {
+      const other = i === 0 ? getPublicKey(key(2)) : (i + 1).toString(16).padStart(64, "0");
+      for (let j = 0; j < (limit === "events" ? 64 : 1); j++) {
+        transport.bufferLiveEvent(other, finalizeEvent({ kind: 1059, created_at: now - 30,
+          tags: [["p", other], ["expiration", String(now + 3600)]],
+          content: limit === "bytes" ? "A".repeat(32 * 1024) : `offline-bounded-${j}`
+        }, key(9)));
+      }
+    }
+    const event = limit === "bytes" ? finalizeEvent({ ...finalizeGift(recipient), content: "A".repeat(32 * 1024) }, key(9))
+      : finalizeGift(recipient);
+    port.events.set(inboxes[0]!, [event]);
+    transport.bufferLiveEvent(recipient, event);
+    expect(transport.hasBufferedLiveEvent(recipient)).toBe(limit !== "recipients");
+    expect((await transport.read(recipient, key(1), now - 60)).map(value => value.id)).toEqual([event.id]);
+    expect(port.queries).toHaveLength(inboxes.length);
+    port.queries.length = 0;
+    await transport.read(getPublicKey(key(2)), key(2), now - 60);
+    const next = finalizeEvent({ ...event, content: limit === "bytes" ? "B".repeat(32 * 1024) : "after-release" }, key(9));
+    transport.bufferLiveEvent(recipient, next);
+    expect((await transport.read(recipient, key(1), now - 60)).map(value => value.id)).toEqual([next.id]);
+    expect(port.queries).toHaveLength(0);
+  });
+
+  it("verifies a fresh snapshot before deduplication even when an event carries the SDK verification flag", async () => {
+    const port = new MemoryInboxPort();
+    const transport = new NostrTradeTransport(port, discovery, inboxes, () => now, probeEvidence());
+    const recipient = getPublicKey(key(1));
+    const event = finalizeGift(recipient);
+    expect(() => transport.bufferLiveEvent(recipient, { ...event, content: "tampered" })).toThrow("signature is invalid");
+    transport.bufferLiveEvent(recipient, event);
+    expect((await transport.read(recipient, key(1), now - 60)).map(value => value.id)).toEqual([event.id]);
+    expect(port.queries).toHaveLength(0);
+  });
+
   it("admits only attested probes when a runtime becomes ready after initialization", () => {
     const transport = new NostrTradeTransport(new MemoryInboxPort(), discovery, inboxes, () => now);
     expect(() => transport.createRegistration(key(1))).toThrow(/fresh.*probe/i);
