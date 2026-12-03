@@ -22,14 +22,12 @@ recovery instead of being silently normalized or counted toward the balance.
   the NUT-04 method/unit list and its minimum/maximum amounts.
 - Browser data is local. Clearing site data destroys any proofs not copied into
   a bearer backup.
-- When Web Locks is unavailable, Granola uses a single-tab fallback so wallet
-  actions still work. Do not open the same wallet profile in another tab until
-  Web Locks is available; cross-tab serialization cannot be provided by the
-  fallback.
+- Browser writes require Web Locks so every tab coordinates mutations of the
+  same profile. When unavailable, writes fail before they begin. Use HTTPS and
+  a browser that supports Web Locks.
 - Funding and token imports persist exact output preparation before spending or
   issuance. Imports commit wallet credit and completion receipts atomically,
   and reload attempts saved pending imports. Recovery requires intact profile
   data/keys and mint restore support; deleting the profile removes that ability.
 
-Use `?wallet=maker` and `?wallet=taker` for two isolated actors. Use a browser
-with Web Locks for workflows that open the same profile in multiple tabs.
+Use `?wallet=maker` and `?wallet=taker` for two isolated actors.

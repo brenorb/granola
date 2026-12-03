@@ -25,7 +25,10 @@ describe("wallet mutation lock", () => {
     );
   });
 
-  it("serializes work in one page when Web Locks are unavailable", async () => {
+  it("serializes isolated non-browser work when Web Locks are unavailable", async () => {
+    vi.stubGlobal("window", undefined);
+    vi.stubGlobal("navigator", undefined);
+    try {
     const events: string[] = [];
     let releaseFirst!: () => void;
     const firstStarted = new Promise<void>((resolve) => {
@@ -49,6 +52,23 @@ describe("wallet mutation lock", () => {
     await expect(first).resolves.toBe("first");
     await expect(second).resolves.toBe("second");
     expect(events).toEqual(["first-start", "first-end", "second"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("never enters a browser mutation without cross-tab locks", async () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("navigator", {});
+    const action = vi.fn(async () => "unsafe write");
+    try {
+      await expect(withWalletLock("unsupported", action)).rejects.toThrow("require Web Locks");
+      await expect(withOrderOutboxLock("unsupported", action)).rejects.toThrow("require Web Locks");
+      await expect(withTradeSessionStorageLock("unsupported", action)).rejects.toThrow("require Web Locks");
+      expect(action).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

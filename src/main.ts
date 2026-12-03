@@ -392,8 +392,7 @@ const granola: GranolaBrowserFacade = {
 window.granola = granola;
 
 if (!hasNativeWebLocks()) {
-  log("Web Locks API unavailable. Using single-tab mode; keep this wallet profile in one tab. Use HTTPS and a browser with Web Locks for multi-tab workflows.");
-  report("Web Locks unavailable: single-tab mode enabled. Do not open this wallet profile in another tab.");
+  report("Wallet writes are disabled: Web Locks are unavailable. Use HTTPS and a browser with Web Locks support.", true);
 }
 
 let makerInboxStartPromise: Promise<void> | undefined;

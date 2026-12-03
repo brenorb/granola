@@ -14,7 +14,7 @@ export function hasNativeWebLocks(): boolean {
     typeof navigator.locks.request === "function";
 }
 
-/** Serialize mutations within one page when Web Locks are unavailable. */
+/** Browser mutations require origin-wide coordination. Memory-only hosts may queue locally. */
 export async function withSharedLock<T>(
   name: string,
   action: () => Promise<T>,
@@ -24,7 +24,11 @@ export async function withSharedLock<T>(
     return await locks.request(name, { mode: "exclusive" }, action) as T;
   }
 
-  // ponytail: one page-wide fallback queue; native Web Locks provide cross-tab coordination.
+  if (typeof window !== "undefined") {
+    throw new Error("Wallet writes require Web Locks. Use HTTPS and a browser with Web Locks support.");
+  }
+
+  // Non-browser hosts use isolated memory drivers; persistent browser writes never use this queue.
   const previous = fallbackQueues.get(name) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>((resolve) => {
