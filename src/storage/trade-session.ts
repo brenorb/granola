@@ -1,5 +1,6 @@
 import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS, ResourceLimitError, boundedUrlText } from "../core/resource-limits.js";
 import { extendsMintObservations } from "../trade/mint-observations.js";
+import { assertTradeAdmission } from "./trade-retention.js";
 import { getPubKeyFromPrivKey, verifyHTLCHash } from "@cashu/cashu-ts";
 import { getEventHash, getPublicKey, verifyEvent } from "nostr-tools";
 
@@ -1976,10 +1977,11 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
 
 export type TradeSessionExclusiveRunner = <T>(action: () => Promise<T>) => Promise<T>;
 
-function assertInitialObservationBudget(session: TradeSession): void {
+function assertInitialHistoryBudget(session: TradeSession): void {
   if ([session.privateState.legs.base, session.privateState.legs.quote].some(
     leg => leg.observations.length > RESOURCE_LIMITS.mintObservations
   )) throw new ResourceLimitError();
+  if (session.privateState.transcript.accepted.length > RESOURCE_LIMITS.transcriptEntries) throw new ResourceLimitError();
 }
 
 const withDefaultTradeSessionLock: TradeSessionExclusiveRunner = async <T>(
@@ -2083,7 +2085,8 @@ export class TradeSessionRepository {
       if (store.sessions.some((item) => item.sessionId === session.sessionId)) {
         throw new Error("Taker start session identity already exists");
       }
-      assertInitialObservationBudget(session);
+      assertInitialHistoryBudget(session);
+      assertTradeAdmission(store.sessions, session, store.takerStarts);
       store.sessions.push(structuredClone(session));
       store.takerStarts.push({
         ...structuredClone(intent),
@@ -2120,7 +2123,8 @@ export class TradeSessionRepository {
       if (competing !== undefined) {
         throw new Error("Order is already being taken by another trader");
       }
-      assertInitialObservationBudget(session);
+      assertInitialHistoryBudget(session);
+      assertTradeAdmission(store.sessions, session, store.takerStarts);
       store.sessions.push(structuredClone(session));
       assertTradeSessionStore(store);
       await this.driver.set(TRADE_SESSIONS_KEY, store);
@@ -2139,7 +2143,8 @@ export class TradeSessionRepository {
         if (expectedRevision !== null || session.revision !== 0) {
           throw new Error("Trade session creation requires revision zero");
         }
-        assertInitialObservationBudget(session);
+        assertInitialHistoryBudget(session);
+        assertTradeAdmission(store.sessions, session, store.takerStarts);
         sessions.push(structuredClone(session));
       } else {
         if (expectedRevision === null) throw new Error("Trade session already exists");
@@ -2153,6 +2158,8 @@ export class TradeSessionRepository {
           throw new Error("Trade session update time regressed");
         }
         assertMonotonicUpdate(current, session);
+        if (session.privateState.transcript.accepted.length > RESOURCE_LIMITS.transcriptEntries &&
+          session.privateState.transcript.accepted.length > current.privateState.transcript.accepted.length) throw new ResourceLimitError();
         sessions[index] = structuredClone(session);
       }
       assertTradeSessionStore(store);

@@ -61,6 +61,18 @@ unchanged legacy histories do not block other recovery updates. Regressions cove
 100 effect polls, encrypted save/reload through multiple window rotations, legacy
 compaction, and rejection of retained-history/SPENT-evidence rewrites.
 
+New trade admission is capped at 128 retained sessions, eight unresolved sessions,
+and an 8 MiB charged profile budget. Each unresolved session is charged at least
+512 KiB to leave growth headroom; start bindings and framing also count. New
+sessions fit within 512 KiB and new transcript growth stops at 64 accepted tuples.
+Exact request/proposal retries bypass admission checks. Existing financial
+checkpoints and legacy larger histories remain writable for recovery; no journal
+or idempotency binding is silently evicted. These are admission ceilings, not a
+promise that old recovery material will be discarded to make an oversized profile
+fit. The full-profile backup/reset workflow remains the way to retire a retained
+profile. Regressions cover all three creation paths, headroom accounting, retained
+and active limits, exact retries and encrypted financial-recovery updates.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,

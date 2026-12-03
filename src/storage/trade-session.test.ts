@@ -7,6 +7,7 @@ import { publicTradeView, type TradeSession } from "../trade/session.js";
 import type { GranolaTradeMessage } from "../trade/messages.js";
 import { appendMintObservation } from "../trade/mint-observations.js";
 import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
+import { assertTradeAdmission } from "./trade-retention.js";
 import {
   createTakerSession,
   type SessionFactoryEntropy
@@ -431,6 +432,96 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
+  it("reserves admission headroom for unresolved journals while charging resolved history at its actual size", async () => {
+    const pending = structuredClone(session);
+    const next = await revisionZeroTaker();
+    const limits = { records: 128, active: 8, bytes: 256 * 1024, sessionBytes: 128 * 1024 };
+    expect(() => assertTradeAdmission([pending], next, [], limits)).toThrow(ResourceLimitError);
+    expect(() => assertTradeAdmission([pending], next, [], { ...limits, bytes: 512 * 1024 })).not.toThrow();
+    const inactive = await revisionZeroTaker("13".repeat(32));
+    inactive.phase = "frozen";
+    inactive.privateState.transcript.choreography.phase = "failed";
+    expect(() => assertTradeAdmission([inactive], next, [], limits)).not.toThrow();
+    pending.phase = "frozen"; // A frozen financial journal still needs its entire recovery allowance.
+    expect(() => assertTradeAdmission([pending], next, [], limits)).toThrow(ResourceLimitError);
+    expect(() => assertTradeAdmission([], next, [], { ...limits, sessionBytes: 1 })).toThrow(ResourceLimitError);
+  });
+
+  it("bounds new transcript history without truncating legacy recovery records", async () => {
+    const candidate = await revisionZeroTaker();
+    const history = (count: number) => Array.from({ length: count }, (_, i) => ({ sequence: String(i),
+      messageId: `00000000-0000-4000-8000-${i.toString(16).padStart(12, "0")}`,
+      rumorId: (i + 1).toString(16).padStart(64, "0"), transcriptHash: (i + 256).toString(16).padStart(64, "0") }));
+    const setHistory = (value: TradeSession, count: number) => {
+      const entries = history(count);
+      Object.assign(value.privateState.transcript, { accepted: entries, nextSequence: String(count),
+        lastMessageId: entries.at(-1)!.messageId, lastRumorId: entries.at(-1)!.rumorId, lastTranscriptHash: entries.at(-1)!.transcriptHash });
+    };
+    setHistory(candidate, RESOURCE_LIMITS.transcriptEntries);
+    const raw = new MemoryStorageDriver();
+    const repository = new TradeSessionRepository(raw);
+    await repository.save(candidate, null);
+    const oversized = structuredClone(candidate);
+    oversized.revision++; oversized.updatedAt++;
+    setHistory(oversized, RESOURCE_LIMITS.transcriptEntries + 1);
+    await expect(repository.save(oversized, candidate.revision)).rejects.toThrow(ResourceLimitError);
+    const legacyRaw = new MemoryStorageDriver();
+    await legacyRaw.set("granola.trade-sessions.v2", [oversized]);
+    const legacyRepository = new TradeSessionRepository(legacyRaw);
+    const recovered = (await legacyRepository.get(oversized.sessionId))!;
+    recovered.revision++; recovered.updatedAt++;
+    await legacyRepository.save(recovered, oversized.revision);
+    expect((await legacyRepository.get(recovered.sessionId))!.privateState.transcript.accepted).toEqual(oversized.privateState.transcript.accepted);
+  });
+
+  it("refuses all new-session paths at the active limit while keeping exact retries and financial recovery writable", async () => {
+    const raw = new MemoryStorageDriver();
+    const repository = new TradeSessionRepository(raw);
+    const maker = structuredClone(session);
+    await repository.createMakerForOrder(maker);
+    const first = await revisionZeroTaker("21".repeat(32));
+    await repository.createTakerForRequest(takerStartIntent, first);
+    for (let i = 2; i < RESOURCE_LIMITS.activeTradeSessions; i++) {
+      await repository.save(await revisionZeroTaker((i + 32).toString(16).padStart(64, "0")), null);
+    }
+    const candidate = await revisionZeroTaker("31".repeat(32));
+    await expect(repository.save(candidate, null)).rejects.toThrow(ResourceLimitError);
+    await expect(repository.createTakerForRequest({ ...takerStartIntent, requestId: "11111111-1111-4111-8111-111111111111" }, candidate))
+      .rejects.toThrow(ResourceLimitError);
+    const otherMaker = await revisionZeroTaker("41".repeat(32));
+    otherMaker.role = "maker";
+    otherMaker.orderAddress = otherMaker.orderAddress.replace(orderId, "33333333-3333-4333-8333-333333333333");
+    await expect(repository.createMakerForOrder(otherMaker)).rejects.toThrow(ResourceLimitError);
+    await expect(new TradeSessionRepository(raw).createMakerForOrder(maker)).resolves.toEqual(maker);
+    await expect(repository.createTakerForRequest(takerStartIntent, first)).resolves.toEqual(first);
+    const recovered = structuredClone(maker);
+    recovered.revision++; recovered.updatedAt++;
+    recovered.privateState.cashuOperation!.status = "wallet_applied";
+    await repository.save(recovered, maker.revision);
+    expect((await new TradeSessionRepository(raw).get(maker.sessionId))!.privateState.cashuOperation)
+      .toEqual(recovered.privateState.cashuOperation);
+    expect(await repository.get(candidate.sessionId)).toBeUndefined();
+  });
+
+  it("refuses a new session at the retained-record limit without pruning old records or bindings", async () => {
+    const raw = new MemoryStorageDriver();
+    const history: TradeSession[] = [];
+    for (let i = 0; i < RESOURCE_LIMITS.tradeSessions; i++) {
+      const archived = await revisionZeroTaker((i + 256).toString(16).padStart(64, "0"));
+      archived.phase = "frozen";
+      archived.privateState.transcript.choreography.phase = "failed";
+      history.push(archived);
+    }
+    await raw.set("granola.trade-sessions.v2", history);
+    const repository = new TradeSessionRepository(raw);
+    const candidate = await revisionZeroTaker("51".repeat(32));
+    await expect(repository.createTakerForRequest(takerStartIntent, candidate)).rejects.toThrow(ResourceLimitError);
+    expect((await repository.list()).map(item => item.sessionId)).toEqual(history.map(item => item.sessionId));
+    const next = structuredClone(history[0]!);
+    next.revision++; next.updatedAt++;
+    await repository.save(next, 0);
+    expect((await repository.get(next.sessionId))!.revision).toBe(1);
+  });
   it("persists a bounded rolling observation window without allowing retained evidence to change", async () => {
     const raw = new MemoryStorageDriver();
     const repository = new TradeSessionRepository(raw);
