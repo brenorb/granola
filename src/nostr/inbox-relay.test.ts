@@ -57,6 +57,27 @@ class FakeConnection implements InboxRelayConnection {
 }
 
 describe("nostr-tools inbox relay port", () => {
+  it("bounds stalled NIP-11 bodies and closes connections that arrive after timeout", async () => {
+    vi.useFakeTimers();
+    const connection = new FakeConnection();
+    const close = vi.spyOn(connection, "close");
+    let connect!: (value: InboxRelayConnection) => void;
+    let signal: AbortSignal | null | undefined;
+    const port = new NostrToolsInboxRelayPort(() => new Promise(resolve => { connect = resolve; }), async (_url, init) => {
+      signal = init?.signal;
+      return { ok: true, json: () => new Promise(() => undefined) } as unknown as Response;
+    }, 20);
+    try {
+      const rejected = expect(port.publish(relayUrl, event(), vi.fn())).rejects.toThrow(/timed out/);
+      await vi.advanceTimersByTimeAsync(20);
+      await rejected;
+      expect(signal?.aborted).toBe(true);
+      connect(connection);
+      await Promise.resolve();
+      expect(close).toHaveBeenCalledOnce();
+    } finally { port.dispose(); vi.useRealTimers(); }
+  });
+
   it("starts capability lookup while connecting and closes the socket if lookup fails", async () => {
     let connect!: (value: InboxRelayConnection) => void;
     let failInfo!: (reason: Error) => void;

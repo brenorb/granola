@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { NostrEvent } from "../order/events.js";
 import { LOCAL_MESH_RELAY, PUBLIC_RELAYS, RelayClient, type RelayPoolPort } from "./relay.js";
@@ -43,6 +43,17 @@ class FakePool implements RelayPoolPort {
 }
 
 describe("relay client", () => {
+  it("bounds a publication even if its connection ignores the pool deadline", async () => {
+    vi.useFakeTimers();
+    const pool = new FakePool();
+    pool.ensureRelay = () => new Promise(() => undefined);
+    const client = new RelayClient({ pool, relays: ["wss://one.example"], maxWait: 20 });
+    try {
+      const pending = client.publish(EVENT);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(await pending).toEqual([{ relay: "wss://one.example", ok: false, message: "Relay publication timed out" }]);
+    } finally { client.dispose(); vi.useRealTimers(); }
+  });
   it("includes and accepts the local mesh relay", () => {
     expect(PUBLIC_RELAYS).toContain(LOCAL_MESH_RELAY);
 

@@ -1,5 +1,6 @@
 import type { Filter } from "nostr-tools/filter";
 import { SimplePool } from "nostr-tools/pool";
+import { withDeadline } from "../core/deadline.js";
 
 import type { NostrEvent } from "../order/events.js";
 
@@ -103,10 +104,10 @@ export class RelayClient {
   async publish(event: NostrEvent): Promise<RelayReceipt[]> {
     return Promise.all(this.relays.map(async (relay): Promise<RelayReceipt> => {
       try {
-        const connection = await this.pool.ensureRelay(relay, {
-          connectionTimeout: this.maxWait
-        });
-        const message = await connection.publish(event);
+        const message = await withDeadline(async () => {
+          const connection = await this.pool.ensureRelay(relay, { connectionTimeout: this.maxWait });
+          return connection.publish(event);
+        }, this.maxWait, "Relay publication timed out");
         return { relay, ok: true, message };
       } catch (error) {
         return { relay, ok: false, message: relayError(error) };

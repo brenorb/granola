@@ -1,4 +1,5 @@
 import { Relay, type EventTemplate } from "nostr-tools";
+import { withDeadline } from "../core/deadline.js";
 
 import { normalizePublicRelay } from "./relay.js";
 import type { NostrEvent } from "../order/events.js";
@@ -107,13 +108,23 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
     // ponytail: two unauthenticated spares per configured relay; never return an authenticated socket.
     while (slots.length < 2) {
       const slot: (typeof slots)[number] = { result: Promise.resolve(null) };
-      slot.result = Promise.resolve().then(() => this.connect(relay)).then(connection => {
+      slot.result = Promise.resolve().then(() => this.connectBounded(relay)).then(connection => {
         if (this.disposed) { connection.close(); return null; }
         slot.connection = connection;
         return connection;
       }, () => { slot.connection = null; return null; });
       slots.push(slot);
     }
+  }
+
+  private connectBounded(relay: string): Promise<InboxRelayConnection> {
+    return withDeadline(signal => this.connect(relay).then(connection => {
+      if (signal.aborted || this.disposed) {
+        connection.close();
+        throw new Error("Inbox relay connection is no longer needed");
+      }
+      return connection;
+    }), this.queryTimeoutMs, "Inbox relay connection timed out");
   }
 
   dispose(): void {
@@ -139,7 +150,7 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
       let connection = slot ? await slot.result : null;
       if (this.disposed) { connection?.close(); throw new Error("Inbox relay port is disposed"); }
       if (connection?.connected === false) { connection.close(); connection = null; }
-      if (!connection) { outcome = "cold"; connection = await this.connect(relay); }
+      if (!connection) { outcome = "cold"; connection = await this.connectBounded(relay); }
       if (this.disposed) { connection.close(); throw new Error("Inbox relay port is disposed"); }
       return { connection, warmed: outcome !== "cold" };
     } catch (error) {
@@ -155,11 +166,13 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
   async info(relay: string): Promise<InboxRelayCapabilities> {
     const cached = this.infoCache.get(relay);
     if (cached) return structuredClone(cached);
-    const response = await this.fetchInfo(nip11Url(relay), {
-      headers: { Accept: "application/nostr+json" }
-    });
-    if (!response.ok) throw new Error(`Inbox relay NIP-11 request failed with ${response.status}`);
-    const value: unknown = await response.json();
+    const value: unknown = await withDeadline(async signal => {
+      const response = await this.fetchInfo(nip11Url(relay), {
+        headers: { Accept: "application/nostr+json" }, signal
+      });
+      if (!response.ok) throw new Error(`Inbox relay NIP-11 request failed with ${response.status}`);
+      return response.json();
+    }, this.queryTimeoutMs, "Inbox relay NIP-11 request timed out");
     if (!value || typeof value !== "object") throw new Error("Inbox relay NIP-11 document is invalid");
     const document = value as {
       supported_nips?: unknown;
@@ -202,21 +215,15 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
       const authRequired = info.value.authRequired;
       if (authRequired || warmed) {
         try {
-          await connection.auth(signer);
+          await withDeadline(() => connection.auth(signer), this.queryTimeoutMs, "Relay AUTH timed out");
         } catch (error) {
           if (!authRequired) {
             // nostr-tools retains challenges received before the AUTH handler is installed.
             if (error instanceof Error && error.message === "can't perform auth, no challenge was received") return connection;
             throw error;
           }
-          await Promise.race([
-            challengeReady,
-            new Promise<never>((_resolve, reject) => setTimeout(
-              () => reject(new Error("Relay AUTH challenge was not received")),
-              this.queryTimeoutMs
-            ))
-          ]);
-          await connection.auth(signer);
+          await withDeadline(() => challengeReady, this.queryTimeoutMs, "Relay AUTH challenge was not received");
+          await withDeadline(() => connection.auth(signer), this.queryTimeoutMs, "Relay AUTH timed out");
         }
       }
       return connection;
@@ -236,7 +243,7 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
     const connection = await this.open(relay, auth);
     try {
       return await action({
-        publish: event => connection.publish(event),
+        publish: event => withDeadline(() => connection.publish(event), this.queryTimeoutMs, "Relay publication timed out"),
         query: (filter, completeOn) => this.queryConnection(connection, filter, completeOn)
       });
     } finally {

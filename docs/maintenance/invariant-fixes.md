@@ -33,7 +33,7 @@ evidence; a passing suite alone does not close an item.
 | I25 | Open | State-aware profile deletion and recoverable backups. Pending imports already block wallet clearing. |
 | I26 | Open | Fresh unreserved funding admission. |
 | I27 | Open | Outgoing/receiving envelope capacity agreement before exposure. |
-| I28 | Open | Bounded external operations and ambiguous-acceptance recovery. |
+| I28 | Fixed | Whole mint HTTP and NIP-11 deadlines include body reads; relay acquisition, AUTH and publications are bounded. Tests cover ignored abort, stalled bodies, caller cancellation and late socket cleanup. Ambiguous acceptance retains exact journals. |
 
 Mint honesty, endpoint integrity, RNG integrity, storage survival, relay disclosure,
 and an online recovery actor remain explicit environmental assumptions. They are

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), version: 1 }));
 vi.mock("@cashu/cashu-ts", () => ({
+  Mint: class { constructor(readonly mintUrl: string) {} },
   Wallet: class {
     info = { version: mocks.version };
     keyChain = { cache: { keysets: [], mintUrl: "" } };

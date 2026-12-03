@@ -28,6 +28,15 @@ that the mint issued a signature. Tests use an offline fake issuer to generate
 real signatures and DLEQ evidence; arbitrary curve points and omitted/invalid
 DLEQ proofs fail before the counterparty can commit its leg.
 
+Mint HTTP calls have a ten-second deadline covering connection and response-body
+reading. NIP-11, relay connection/AUTH and private publication steps use the
+eight-second transport deadline; public publications use their configured wait.
+Expiry aborts HTTP, rejects even a non-cooperating transport, and closes a socket
+that arrives after its acquisition deadline. The SDK-compatible request adapter
+preserves numeric mint error codes while keeping remote detail out of errors.
+Retries belong to durable operation journals; timeout never implies mint rejection
+and never permits discarding prepared inputs or outputs.
+
 ## Refund waiting
 
 After entering recovery, a session waiting for its refund deadline is idle.

@@ -1,5 +1,6 @@
-import { Wallet, type GetInfoResponse, type KeyChainCache } from "@cashu/cashu-ts";
+import { Mint, Wallet, type GetInfoResponse, type KeyChainCache } from "@cashu/cashu-ts";
 import { normalizeMintUrl } from "../core/wallet.js";
+import { boundedMintRequest } from "./request.js";
 
 const METADATA_TTL_MS = 60_000;
 const metadata = new Map<string, {
@@ -12,7 +13,7 @@ export async function loadMintWallet(mintUrl: string, unitValue = "sat", refresh
   const mint = normalizeMintUrl(mintUrl);
   const unit = unitValue.trim().toLowerCase();
   const key = `${mint}|${unit}`;
-  const wallet = new Wallet(mint, { unit });
+  const wallet = new Wallet(new Mint(mint, { customRequest: boundedMintRequest }), { unit });
   let entry = metadata.get(key);
   if (refresh || !entry || entry.expiresAt <= Date.now()) {
     // ponytail: one-minute public metadata cache; refresh preflight and unknown keysets explicitly.
