@@ -12,10 +12,12 @@ import {
 } from "./model.js";
 import {
   NostrOrderService,
+  ORDER_HEAD_RETENTION,
   type OrderRelayPort,
   type OrderSigner,
   type StagedOrderPublication
 } from "./service.js";
+import { RESOURCE_LIMITS } from "../core/resource-limits.js";
 
 const MAKER = "a".repeat(64);
 const ORDER_ID = "11111111-1111-4111-8111-111111111111";
@@ -107,6 +109,56 @@ function entry(
 }
 
 describe("NostrOrderService", () => {
+  it("bounds custom relay results before cloning or verifying either query path", async () => {
+    const relay = new FakeRelay();
+    const verify = vi.fn(() => true);
+    const service = new NostrOrderService(new FakeSigner(), relay, verify);
+    const publication = await service.stage(open());
+    verify.mockClear();
+    relay.queryProjections = async () => Array.from({ length: RESOURCE_LIMITS.queryEvents + 1 }, () => publication.projection);
+    await expect(service.loadBook({ baseUnit: "sat", quoteUnit: "usd",
+      baseMint: "https://mint.example", quoteMint: "https://quote.example" }, 1_700_000_100)).rejects.toThrow("Resource limit");
+    relay.queryOrder = async () => [{ ...publication.projection, content: "x".repeat(RESOURCE_LIMITS.eventContentBytes + 1) }];
+    await expect(service.loadCurrentProjection(ADDRESS, publication.projection.id, "0")).rejects.toThrow("Resource limit");
+    expect(verify).not.toHaveBeenCalled();
+    await expect(service.rememberProjection((await relay.queryOrder())[0]!)).rejects.toThrow("Resource limit");
+    // Duplicate IDs cannot hide aggregate raw bytes before the verifier deduplicates.
+    relay.queryProjections = async () => Array.from({ length: 300 }, () => ({
+      ...publication.projection, content: "x".repeat(RESOURCE_LIMITS.eventContentBytes)
+    }));
+    await expect(service.loadBook({ baseUnit: "sat", quoteUnit: "usd",
+      baseMint: "https://mint.example", quoteMint: "https://quote.example" }, 1_700_000_100)).rejects.toThrow("Resource limit");
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("reserves room for cancellation heads at capacity, retains them through relay loss, and reclaims expired slots", async () => {
+    const relay = new FakeRelay();
+    const service = new NostrOrderService(new FakeSigner(), relay, () => true);
+    const market = { baseUnit: "sat", quoteUnit: "usd",
+      baseMint: "https://mint.example", quoteMint: "https://quote.example" };
+    const initial = await service.stage(open());
+    await service.rememberProjection(initial.projection);
+    for (let index = 1; index < ORDER_HEAD_RETENTION.records; index++) {
+      const state = { ...open(), order_id: `${(index + 1).toString(16).padStart(8, "0")}-1111-4111-8111-111111111111` };
+      await service.rememberProjection((await service.stage(state)).projection);
+    }
+    const extra = await service.stage({ ...open(), order_id: "ffffffff-1111-4111-8111-111111111111" });
+    await expect(service.rememberProjection(extra.projection)).rejects.toThrow("Resource limit");
+    const canceled = await service.stage(cancelOrder(open()));
+    await service.rememberProjection(canceled.projection);
+    relay.marketEvents = [initial.projection]; // An older relay response cannot resurrect it.
+    const full = await service.loadBook(market, 1_700_000_100);
+    expect(full.book.asks).toHaveLength(ORDER_HEAD_RETENTION.records - 1);
+    expect(full.book.asks.some(row => row.eventId === initial.projection.id)).toBe(false);
+    relay.marketEvents = [];
+    expect((await service.loadBook(market, open().expires_at)).book.asks).toHaveLength(0);
+    const later = await service.stage({ ...extra.state, expires_at: open().expires_at + 3600 });
+    await service.rememberProjection(later.projection);
+    expect((await service.loadBook(market, open().expires_at)).book.asks).toHaveLength(1);
+    // Rolling the display clock back cannot reintroduce expired cached data.
+    expect((await service.loadBook(market, 1_700_000_100)).book.asks).toHaveLength(1);
+  });
+
   it("validates bounded batches concurrently and retains cancellations despite invalid candidates", async () => {
     const relay = new FakeRelay();
     const verify = vi.fn(() => true);

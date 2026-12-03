@@ -2,6 +2,8 @@ import { verifyEvent } from "nostr-tools/pure";
 
 import type { RelayReceipt } from "../nostr/relay.js";
 import { canonicalJson } from "../core/canonical-json.js";
+import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
+import { EventCollectionBudget, eventBytes } from "../nostr/event-budget.js";
 import type { OrderOutboxEntry } from "../storage/order-outbox.js";
 import {
   createProjectionTemplate,
@@ -15,6 +17,7 @@ import {
   fillOrder,
   marketId,
   reserveOrder,
+  isSupportedOrderTimestamp,
   type ExactMarket,
   type OrderBook,
   type OrderRecord,
@@ -172,27 +175,48 @@ function replaceableOrder(events: NostrEvent[]): NostrEvent | undefined {
   })[0];
 }
 
+/** Reserve a maximum-size event per slot so newer cancellation heads always fit. */
+export const ORDER_HEAD_RETENTION = Object.freeze({
+  records: Math.floor(RESOURCE_LIMITS.queryBytes / RESOURCE_LIMITS.eventBytes),
+  bytes: RESOURCE_LIMITS.queryBytes
+});
+
 export class NostrOrderService {
-  private readonly knownHeads = new Map<string, NostrEvent>();
+  private readonly knownHeads = new Map<string, { event: NostrEvent; retireAt: number; bytes: number }>();
+  private knownHeadBytes = 0;
+  private cacheNow = 0;
 
   async rememberProjection(event: NostrEvent): Promise<void> {
-    const record = await parseProjectionEvent(event, this.verify);
-    this.rememberValidatedProjection(event, record);
+    eventBytes(event);
+    const snapshot = structuredClone(event);
+    const record = await parseProjectionEvent(snapshot, this.verify);
+    this.rememberValidatedProjection(snapshot, record);
   }
 
   private rememberValidatedProjection(event: NostrEvent, record: OrderRecord): void {
     const previous = this.knownHeads.get(record.address);
-    // ponytail: same bounded lifetime as the live book; no transaction history.
-    if (!previous && this.knownHeads.size >= 2_000) return;
-    const selected = replaceableOrder(previous ? [previous, event] : [event])!;
-    this.knownHeads.set(record.address, structuredClone(selected));
+    const retireAt = Math.max(previous?.retireAt ?? 0, record.state.expires_at);
+    if (retireAt <= this.cacheNow) return;
+    const selected = replaceableOrder(previous ? [previous.event, event] : [event])!;
+    const bytes = eventBytes(selected);
+    if ((!previous && this.knownHeads.size >= ORDER_HEAD_RETENTION.records) ||
+      this.knownHeadBytes - (previous?.bytes ?? 0) + bytes > ORDER_HEAD_RETENTION.bytes) {
+      throw new ResourceLimitError();
+    }
+    this.knownHeadBytes += bytes - (previous?.bytes ?? 0);
+    this.knownHeads.set(record.address, { event: structuredClone(selected), retireAt, bytes });
   }
 
-  private async parseProjections(events: NostrEvent[]): Promise<Array<{
+  private async parseProjections(events: NostrEvent[], retained = false): Promise<Array<{
     event: NostrEvent;
     record: OrderRecord;
   } | null>> {
     const parsed: Array<{ event: NostrEvent; record: OrderRecord } | null> = [];
+    const maxEvents = RESOURCE_LIMITS.queryEvents * (retained ? 2 : 1);
+    if (!Array.isArray(events) || events.length > maxEvents) throw new ResourceLimitError();
+    const budget = new EventCollectionBudget(maxEvents, RESOURCE_LIMITS.queryBytes * (retained ? 2 : 1), false);
+    // Gate a custom relay's whole result before cloning or signature work.
+    for (const event of events) budget.add(event);
     // Bound crypto work from untrusted relay snapshots; retain input order for ties.
     for (let offset = 0; offset < events.length; offset += 32) {
       parsed.push(...await Promise.all(events.slice(offset, offset + 32).map(async event => {
@@ -319,8 +343,8 @@ export class NostrOrderService {
     const valid: Array<{ event: NostrEvent; record: OrderRecord }> = [];
     const known = this.knownHeads.get(address);
     const candidates = await this.parseProjections([
-      ...await this.relays.queryOrder(address), ...(known ? [known] : [])
-    ]);
+      ...this.boundedQuery(await this.relays.queryOrder(address)), ...(known ? [known.event] : [])
+    ], true);
     for (const candidate of candidates) {
       if (candidate?.record.address === address) valid.push(candidate);
     }
@@ -378,14 +402,21 @@ export class NostrOrderService {
   }
 
   async loadBook(market: ExactMarket, now: number): Promise<LoadedOrderBook> {
+    if (!isSupportedOrderTimestamp(now)) throw new Error("Creation time must be a Unix timestamp");
+    this.cacheNow = Math.max(this.cacheNow, now);
+    for (const [address, head] of this.knownHeads) {
+      if (head.retireAt > this.cacheNow) continue;
+      this.knownHeads.delete(address); this.knownHeadBytes -= head.bytes;
+    }
     const selectedMarket = await marketId(market);
-    const events = [...await this.relays.queryProjections(selectedMarket, 0), ...this.knownHeads.values()];
+    const events = [...this.boundedQuery(await this.relays.queryProjections(selectedMarket, 0)),
+      ...Array.from(this.knownHeads.values(), head => head.event)];
     let rejected = 0;
     const byAddress = new Map<
       string,
       Array<{ event: NostrEvent; record: OrderRecord }>
     >();
-    for (const candidate of await this.parseProjections(events)) {
+    for (const candidate of await this.parseProjections(events, true)) {
       if (candidate) {
         const { event, record } = candidate;
         const candidates = byAddress.get(record.address) ?? [];
@@ -409,9 +440,16 @@ export class NostrOrderService {
       rejected += Math.max(0, candidates.length - 1);
     }
     return {
-      book: await buildOrderBook(records, market, now),
+      book: await buildOrderBook(records, market, this.cacheNow),
       rejected
     };
+  }
+
+  private boundedQuery(events: NostrEvent[]): NostrEvent[] {
+    if (!Array.isArray(events) || events.length > RESOURCE_LIMITS.queryEvents) throw new ResourceLimitError();
+    const budget = new EventCollectionBudget(RESOURCE_LIMITS.queryEvents, RESOURCE_LIMITS.queryBytes, false);
+    for (const event of events) budget.add(event);
+    return events;
   }
 }
 

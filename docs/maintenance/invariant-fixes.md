@@ -81,6 +81,16 @@ small swap from duplicating a large wallet into its recovery journal. Legacy
 checkpoints still deserialize the optional field and filter echoed change.
 Serialization and normal/restored change regressions cover both representations.
 
+The order service applies raw result count/byte budgets even to custom relay ports,
+before deep clones or signature work; duplicate IDs do not hide repeated bytes.
+Its live head cache reserves one maximum-size event per slot (170 slots within
+8 MiB), so cancellation/revision replacements still fit at capacity. New addresses
+fail explicitly when full; current heads are never silently evicted. Expired
+entries release slots using a non-regressing display-time floor, retaining the
+largest observed signed expiry for each address. Regressions cover both query
+paths, pre-verification rejection, full-cache cancellations, stale relay responses,
+expiry reclamation and clock rollback.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,
