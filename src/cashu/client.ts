@@ -213,7 +213,7 @@ export class CashuClient {
     }
     const wallet = await this.wallet(normalized, unit, true);
     const info = wallet.getMintInfo();
-    for (const nut of [7, 10, 11, 14] as const) {
+    for (const nut of [7, 10, 11, 12, 14] as const) {
       if (!info.isSupported(nut).supported) {
         throw new Error(`Trade mint does not support required NUT-${nut}`);
       }

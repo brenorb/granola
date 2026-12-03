@@ -11,6 +11,7 @@ import {
   type Wallet
 } from "@cashu/cashu-ts";
 import { describe, expect, it, vi } from "vitest";
+import { mintTestProof, mintPublicKeys } from "../../tests/helpers/mint-proofs.js";
 
 import type { WalletPocket } from "../core/wallet.js";
 import { createHtlcMaterial, type ExpectedHtlcLock } from "./htlc.js";
@@ -28,16 +29,11 @@ const refundPubkey =
   "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5";
 
 function lockedProof(hash: string, amount: number, nonce: number): Proof {
-  return {
-    amount: Amount.from(amount),
-    id: keysetId,
-    secret: createHTLCsecret(hash, [
+  return mintTestProof(createHTLCsecret(hash, [
       ["locktime", "2200"],
       ["refund", refundPubkey],
       ["pubkeys", receiverPubkey]
-    ]),
-    C: `02${String(nonce).padStart(64, "0")}`
-  };
+    ]), amount, keysetId);
 }
 
 function ordinaryProof(amount: number, nonce: number): Proof {
@@ -83,7 +79,7 @@ function snapshot(proofs: Proof[], states?: ProofState[]): TradeMintSnapshot {
       nut07: true,
       nut10: true,
       nut11: true,
-      nut12: false,
+      nut12: true,
       nut14: true
     },
     keyset: {
@@ -92,7 +88,7 @@ function snapshot(proofs: Proof[], states?: ProofState[]): TradeMintSnapshot {
       active: true,
       finalExpiry: 3000,
       inputFeePpk: 100,
-      keys: { 1: receiverPubkey, 2: refundPubkey, 4: receiverPubkey, 8: refundPubkey }
+      keys: mintPublicKeys
     },
     states:
       states ??
@@ -543,6 +539,7 @@ describe("incoming lock validation and settlement", () => {
     const { client, locked, setSnapshot } = harness(material.hash);
     const live = snapshot(locked);
     live.capabilities.nut12 = true;
+    delete locked[0]!.dleq;
     setSnapshot(live);
     await expect(
       client.observeSpentInternal(
@@ -570,7 +567,7 @@ describe("incoming lock validation and settlement", () => {
     expect(calls.receiveInputs?.[0]?.witness).toEqual({ preimage: material.preimage });
     expect(calls.receiveConfig).toEqual({
       privkey: "synthetic-key-handle",
-      requireDleq: false
+      requireDleq: true
     });
 
     const restored = JSON.parse(JSON.stringify(prepared)) as typeof prepared;

@@ -342,6 +342,7 @@ export function validateHtlcLock(input: HtlcValidationInput): HtlcValidationSumm
   assertInvariant(capabilities.nut10, "nut10");
   assertInvariant(capabilities.nut11, "nut11");
   assertInvariant(capabilities.nut14, "nut14");
+  assertInvariant(capabilities.nut12, "nut12");
   assertInvariant(envelope.proofs.length > 0, "proofs-empty");
 
   if (input.purpose !== "redemption") assertInvariant(keyset.active, "keyset-inactive");
@@ -385,7 +386,7 @@ export function validateHtlcLock(input: HtlcValidationInput): HtlcValidationSumm
     points.add(point);
     assertCanonicalLockProof(proof, expected);
 
-    if (capabilities.nut12) assertInvariant(proof.dleq !== undefined, "dleq-missing");
+    assertInvariant(proof.dleq !== undefined, "dleq-missing");
     if (capabilities.nut12 || proof.dleq !== undefined) {
       let valid = false;
       try {

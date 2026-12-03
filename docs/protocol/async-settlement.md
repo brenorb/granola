@@ -22,6 +22,12 @@ restoration and spent observation. New incoming-lock admission still requires an
 active keyset. The SDK chooses an active output keyset when preparing redemption;
 the original input mint/keyset and all signature/lock checks remain bound.
 
+Trade admission requires NUT-12 on both mints and a valid DLEQ proof on every
+locked proof. UNSPENT is solely a spend-state observation. It is never evidence
+that the mint issued a signature. Tests use an offline fake issuer to generate
+real signatures and DLEQ evidence; arbitrary curve points and omitted/invalid
+DLEQ proofs fail before the counterparty can commit its leg.
+
 ## Refund waiting
 
 After entering recovery, a session waiting for its refund deadline is idle.

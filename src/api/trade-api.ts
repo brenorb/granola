@@ -508,6 +508,9 @@ export class TradeApi {
     ]);
     const exactBase = assertPreflight(base, baseRequest.mint, baseRequest.unit);
     const exactQuote = assertPreflight(quote, quoteRequest.mint, quoteRequest.unit);
+    if (!exactBase.supportsDleq || !exactQuote.supportsDleq) {
+      throw new Error("Trade mints must support NUT-12 proof authenticity");
+    }
     if (exactBase.mintUrl !== this.market.baseMint ||
         exactBase.unit !== this.market.baseUnit ||
         exactQuote.mintUrl !== this.market.quoteMint ||

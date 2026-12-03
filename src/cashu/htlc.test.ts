@@ -11,6 +11,7 @@ import {
   type Wallet
 } from "@cashu/cashu-ts";
 import { describe, expect, it, vi } from "vitest";
+import { mintTestProof, mintPublicKeys } from "../../tests/helpers/mint-proofs.js";
 
 import {
   HtlcInvariantError,
@@ -50,16 +51,11 @@ const binding: HtlcBinding = {
 };
 
 function proof(hash: string, amount: number, nonce: number): Proof {
-  return {
-    amount: Amount.from(amount),
-    id: keysetId,
-    secret: createHTLCsecret(hash, [
+  return mintTestProof(createHTLCsecret(hash, [
       ["locktime", "2200"],
       ["refund", refundPubkey],
       ["pubkeys", receiverPubkey]
-    ]),
-    C: `02${String(nonce).padStart(64, "0")}`,
-  };
+    ]), amount, keysetId);
 }
 
 function curvePoint(item: Proof): string {
@@ -97,7 +93,7 @@ function validation(hash: string): HtlcValidationInput {
       nut07: true,
       nut10: true,
       nut11: true,
-      nut12: false,
+      nut12: true,
       nut14: true
     },
     keyset: {
@@ -106,7 +102,7 @@ function validation(hash: string): HtlcValidationInput {
       active: true,
       finalExpiry: 3000,
       inputFeePpk: 100,
-      keys: { 1: receiverPubkey, 2: refundPubkey, 4: receiverPubkey, 8: refundPubkey }
+      keys: mintPublicKeys
     },
     states: proofs.map((item) => state(item, CheckStateEnum.UNSPENT)),
   };
@@ -267,6 +263,7 @@ describe("strict HTLC lock validation", () => {
         ["refund", refundPubkey],
         ["pubkeys", receiverPubkey]
       ]);
+      Object.assign(item, mintTestProof(item.secret, Number(item.amount.toString()), item.id));
     }
     input.states = input.envelope.proofs.map((item) =>
       state(item, CheckStateEnum.UNSPENT)
@@ -296,6 +293,7 @@ describe("strict HTLC lock validation", () => {
         ["refund", refundPubkey],
         ["pubkeys", receiverPubkey]
       ]);
+      Object.assign(item, mintTestProof(item.secret, Number(item.amount.toString()), item.id));
     }
     input.states = input.envelope.proofs.map((item) =>
       state(item, CheckStateEnum.UNSPENT)
@@ -340,7 +338,8 @@ describe("strict HTLC lock validation", () => {
     ["inactive keyset", (input: HtlcValidationInput) => (input.keyset.active = false)],
     ["expired keyset", (input: HtlcValidationInput) => (input.keyset.finalExpiry = 2700)],
     ["missing capability", (input: HtlcValidationInput) => (input.capabilities.nut14 = false)],
-    ["missing required DLEQ", (input: HtlcValidationInput) => (input.capabilities.nut12 = true)],
+    ["missing required DLEQ", (input: HtlcValidationInput) => { delete input.envelope.proofs[0]!.dleq; }],
+    ["missing NUT-12 capability", (input: HtlcValidationInput) => { input.capabilities.nut12 = false; }],
     [
       "invalid DLEQ",
       (input: HtlcValidationInput) => {
@@ -380,6 +379,16 @@ describe("strict HTLC lock validation", () => {
     ]);
     substituted.states[0] = state(substituted.envelope.proofs[0]!, CheckStateEnum.UNSPENT);
     expect(() => validateHtlcLock(substituted)).toThrow(HtlcInvariantError);
+  });
+});
+
+describe("proof authenticity", () => {
+  it.each([false, true])("rejects arbitrary signatures despite UNSPENT (NUT-12=%s)", nut12 => {
+    const input = validation(createHtlcMaterial().hash);
+    input.capabilities.nut12 = nut12;
+    delete input.envelope.proofs[0]!.dleq;
+    input.envelope.proofs[0]!.C = receiverPubkey;
+    expect(() => validateHtlcLock(input)).toThrow(/nut12|dleq-missing/);
   });
 });
 

@@ -542,6 +542,9 @@ describe("trade start API", () => {
 
   it("blocks mint capability, response mismatch, and unusable keysets before save", async () => {
     const blockers = [
+      async (mintUrl: string, unit: string): Promise<TradeMintPreflight> => ({
+        mintUrl, unit, keysetId: baseKeyset, inputFeePpk: 0, supportsDleq: false
+      }),
       () => {
         throw new Error("Trade mint does not support required NUT-11");
       },

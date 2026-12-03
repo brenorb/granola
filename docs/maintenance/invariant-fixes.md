@@ -14,7 +14,7 @@ evidence; a passing suite alone does not close an item.
 | I06 | Fixed | Fresh clock checks after awaited restore and immediately before SDK swap submission; chosen claim cutoff is committed. Late lock/claim regressions prove zero submissions while accepted outputs still restore. |
 | I07 | Fixed | Recovery runtime and resumption do not await relay probes or subscriptions. Stalled/failed probe and subscription regressions. |
 | I08 | Fixed | Rejected startup promises clear; relay probes retry independently. Runtime retry regression. |
-| I09 | Open | Proof authenticity independent of UNSPENT status. |
+| I09 | Fixed | Mandatory NUT-12 preflight on both mints and mandatory per-proof DLEQ verification. Regressions reject arbitrary signatures with UNSPENT, missing capabilities and invalid/missing DLEQ; positive fixtures carry genuine offline signatures. |
 | I10 | Fixed | Explicit admission/redemption validation separates active output issuance from old input redemption. Rotation regression covers claim/refund preparation, spend observation, and rejection of new inactive-keyset admission. |
 | I11 | Open | Release no-funds terminal maker ownership. |
 | I12 | Open | Cross-context coordination without native Web Locks. |
