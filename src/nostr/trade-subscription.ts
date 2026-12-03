@@ -87,7 +87,7 @@ export async function startTradeSubscription(
   input: StartTradeSubscriptionInput
 ): Promise<TradeSubscription> {
   const retainedKey = Uint8Array.from(input.recipientSecretKey);
-  const opened: PersistentInboxSubscription[] = [];
+  const opened: Array<{ relay: string; subscription: PersistentInboxSubscription }> = [];
   let stopped = false;
   try {
     if (!HEX_32.test(input.recipientPubkey)) {
@@ -107,12 +107,12 @@ export async function startTradeSubscription(
     const stop = (): void => {
       if (stopped) return;
       stopped = true;
-      for (let index = 0; index < opened.length; index += 1) {
+      for (const { relay, subscription } of opened) {
         try {
-          opened[index]!.close("granola trade subscription stopped");
+          subscription.close("granola trade subscription stopped");
         } catch {
           reportSafely(input.onError, {
-            relay: relays[index]!,
+            relay,
             kind: "subscription_stop",
             message: "Inbox relay subscription failed to stop cleanly"
           });
@@ -123,55 +123,58 @@ export async function startTradeSubscription(
       retainedKey.fill(0);
     };
 
-    for (const relay of relays) {
-      try {
-        const subscription = await input.port.subscribe(
+    // Every relay has its own AUTH connection. Wait for all starts before
+    // cleanup can close late sockets and clear the shared retained key.
+    const starts = await Promise.allSettled(relays.map(async relay => {
+      const subscription = await input.port.subscribe(
+        relay,
+        { kinds: [1059], "#p": [input.recipientPubkey], since },
+        async (challenge) => createNip42AuthEvent(
           relay,
-          { kinds: [1059], "#p": [input.recipientPubkey], since },
-          async (challenge) => createNip42AuthEvent(
-            relay,
-            challenge,
-            retainedKey,
-            timestamp(input.now(), "Trade subscription AUTH time")
-          ),
-          {
-            onevent: (event) => {
-              if (stopped || seen.has(event.id)) return;
-              seen.add(event.id);
-              const snapshot = structuredClone(event);
-              eventQueue = eventQueue
-                .then(async () => {
-                  if (!stopped) await input.onEvent(snapshot, relay);
-                })
-                .catch(() => {
-                  reportSafely(input.onError, {
-                    relay,
-                    kind: "event_callback",
-                    message: "Trade inbox event callback failed"
-                  });
-                });
-            },
-            onclose: () => {
-              if (!stopped) {
+          challenge,
+          retainedKey,
+          timestamp(input.now(), "Trade subscription AUTH time")
+        ),
+        {
+          onevent: (event) => {
+            if (stopped || seen.has(event.id)) return;
+            seen.add(event.id);
+            const snapshot = structuredClone(event);
+            eventQueue = eventQueue
+              .then(async () => {
+                if (!stopped) await input.onEvent(snapshot, relay);
+              })
+              .catch(() => {
                 reportSafely(input.onError, {
                   relay,
-                  kind: "relay_closed",
-                  message: "Inbox relay subscription closed unexpectedly"
+                  kind: "event_callback",
+                  message: "Trade inbox event callback failed"
                 });
-              }
+              });
+          },
+          onclose: () => {
+            if (!stopped) {
+              reportSafely(input.onError, {
+                relay,
+                kind: "relay_closed",
+                message: "Inbox relay subscription closed unexpectedly"
+              });
             }
           }
-        );
-        opened.push(subscription);
-      } catch {
-        reportSafely(input.onError, {
-          relay,
-          kind: "relay_start",
+        }
+      );
+      opened.push({ relay, subscription });
+    }));
+    const failed = starts.findIndex(result => result.status === "rejected");
+    if (failed !== -1) {
+      starts.forEach((result, index) => {
+        if (result.status === "rejected") reportSafely(input.onError, {
+          relay: relays[index]!, kind: "relay_start",
           message: "Inbox relay subscription failed to start"
         });
-        stop();
-        throw new Error(`Inbox relay subscription failed: ${relay}`);
-      }
+      });
+      stop();
+      throw new Error(`Inbox relay subscription failed: ${relays[failed]}`);
     }
 
     const restart = Object.freeze({
@@ -182,7 +185,7 @@ export async function startTradeSubscription(
     return Object.freeze({ restart, stop });
   } catch (error) {
     if (!stopped) {
-      for (const subscription of opened) {
+      for (const { subscription } of opened) {
         try {
           subscription.close("granola trade subscription start failed");
         } catch {

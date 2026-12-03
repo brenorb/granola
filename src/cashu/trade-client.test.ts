@@ -343,6 +343,18 @@ describe("CashuTradeClient durable outgoing locks", () => {
 });
 
 describe("incoming lock validation and settlement", () => {
+  it("hashes the token while fresh mint validation is pending", async () => {
+    const material = createHtlcMaterial();
+    const { client, dependencies, locked } = harness(material.hash);
+    let release!: (value: TradeMintSnapshot) => void;
+    vi.mocked(dependencies.snapshot).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pending = client.validateIncomingLock("synthetic-encoded-lock", expected(material.hash));
+    await vi.waitFor(() => expect(dependencies.snapshot).toHaveBeenCalledOnce());
+    expect(dependencies.commitment).toHaveBeenCalledWith("synthetic-encoded-lock");
+    release(snapshot(locked));
+    await expect(pending).resolves.toMatchObject({ commitment: "cd".repeat(32), amount: "10" });
+  });
+
   it("decodes and validates a token against live mint state without returning bearer proofs", async () => {
     const material = createHtlcMaterial();
     const { client, dependencies } = harness(material.hash);

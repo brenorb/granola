@@ -249,16 +249,18 @@ export class OrderApi {
     if (record.address !== binding.address) {
       throw new Error("Order service returned a projection for another address");
     }
-    const expectedMaker = this.identity.existingPublicKey
-      ? await this.identity.existingPublicKey(record.state.order_id)
-      : await this.identity.publicKey(record.state.order_id);
+    const [expectedMaker, pending] = await Promise.all([
+      this.identity.existingPublicKey
+        ? this.identity.existingPublicKey(record.state.order_id)
+        : this.identity.publicKey(record.state.order_id),
+      this.outbox.load(record.state.order_id)
+    ]);
     if (!expectedMaker || record.makerPubkey !== expectedMaker) {
       throw new Error("Order projection belongs to another maker");
     }
     if (record.state.revision !== binding.expectedRevision) {
       throw new Error("Order projection revision is stale");
     }
-    const pending = await this.outbox.load(record.state.order_id);
     if (pending && pending.status !== "committed" && pending.intent.operation !== "reserve") {
       throw new Error("Order has a pending projection; retry it first");
     }

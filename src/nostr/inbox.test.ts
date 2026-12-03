@@ -116,6 +116,47 @@ class FakeRelayPort implements InboxRelayPort {
 }
 
 describe("strict NIP-17 inbox transport", () => {
+  it.each(["publish", "query"])("drains concurrent live-probe %s operations before clearing AUTH keys on failure", async phase => {
+    const port = new FakeRelayPort();
+    const list = createInboxList(inboxRelays, recipientKey, now);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const publish = port.publish.bind(port);
+    const query = port.query.bind(port);
+    const publishing = vi.spyOn(port, "publish").mockImplementation(async (relay, value, auth) => {
+      if (phase === "publish") {
+        if (value.kind === 10050) throw new Error("publication failed");
+        await gate;
+      }
+      return publish(relay, value, auth);
+    });
+    const querying = vi.spyOn(port, "query").mockImplementation(async (relay, filter, auth) => {
+      if (phase === "query") {
+        if ((filter.kinds as number[])[0] === 10050) throw new Error("readback failed");
+        await gate;
+      }
+      return query(relay, filter, auth);
+    });
+    let settled = false;
+    const pending = probeInboxRelayLive({
+      relay: inboxRelays[0]!, inboxList: list, wrapper: wrapper(),
+      recipientProtocolSecretKey: recipientKey, senderProtocolSecretKey: senderKey,
+      otherProtocolSecretKey: wrongKey, port, now
+    }).finally(() => { settled = true; });
+    const rejected = expect(pending).rejects.toThrow(phase === "publish" ? "publication failed" : "readback failed");
+    await vi.waitFor(() => expect(phase === "publish" ? publishing : querying)
+      .toHaveBeenCalledTimes(phase === "publish" ? 2 : 3));
+    expect(settled).toBe(false);
+    release();
+    await rejected;
+    if (phase === "publish") {
+      expect(port.published[0]?.authPubkey).toBe(getPublicKey(senderKey));
+      expect(querying).not.toHaveBeenCalled();
+    } else {
+      expect(port.queried.map(value => value.authPubkey)).toEqual([recipient, getPublicKey(wrongKey)]);
+    }
+  });
+
   it("creates and validates a normalized, sorted kind 10050 list", () => {
     const event = createInboxList([
       "wss://z.example/path/",

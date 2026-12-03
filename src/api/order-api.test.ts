@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { NostrEvent, UnsignedNostrEvent } from "../order/events.js";
 import { NostrOrderService, type OrderRelayPort } from "../order/service.js";
@@ -112,6 +112,22 @@ const createInput = {
 };
 
 describe("OrderApi projections", () => {
+  it("reads the pending projection while looking up its maker authority", async () => {
+    const { api, signer, outbox } = harness();
+    const created = await api.publishOrder(createInput);
+    let release!: (value: string) => void;
+    const identity = vi.spyOn(signer, "publicKey").mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pendingEntry = vi.spyOn(outbox, "load");
+    const pending = api.cancelOrder({
+      address: `30078:${MAKER}:granola:order:v1:${ORDER_ID}`,
+      expectedProjectionId: created.projectionId, expectedRevision: "0"
+    });
+    await vi.waitFor(() => expect(identity).toHaveBeenCalledOnce());
+    expect(pendingEntry).toHaveBeenCalledWith(ORDER_ID);
+    release(MAKER);
+    await expect(pending).resolves.toMatchObject({ revision: "1" });
+  });
+
   it("persists the signed projection before publishing and accepts one relay", async () => {
     const { api, driver, relay } = harness();
 

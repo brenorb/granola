@@ -556,7 +556,10 @@ export class CashuTradeClient {
 
   private async openValidated(token: string, expected: ExpectedHtlcLock): Promise<OpenedLock> {
     const opened = await this.openToken(token);
-    const live = await this.dependencies.snapshot(opened.wallet, opened.proofs);
+    const [live, commitment] = await Promise.all([
+      this.dependencies.snapshot(opened.wallet, opened.proofs),
+      this.dependencies.commitment(token)
+    ]);
     const validated = validateHtlcLock({
       envelope: {
         mintUrl: opened.metadata.mintUrl,
@@ -577,7 +580,7 @@ export class CashuTradeClient {
         mintUrl: normalizeMintUrl(opened.metadata.mintUrl),
         unit: opened.metadata.unit.trim().toLowerCase(),
         ...validated,
-        commitment: await this.dependencies.commitment(token)
+        commitment
       }
     };
   }

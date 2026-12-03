@@ -177,11 +177,34 @@ export class NostrOrderService {
 
   async rememberProjection(event: NostrEvent): Promise<void> {
     const record = await parseProjectionEvent(event, this.verify);
+    this.rememberValidatedProjection(event, record);
+  }
+
+  private rememberValidatedProjection(event: NostrEvent, record: OrderRecord): void {
     const previous = this.knownHeads.get(record.address);
     // ponytail: same bounded lifetime as the live book; no transaction history.
     if (!previous && this.knownHeads.size >= 2_000) return;
     const selected = replaceableOrder(previous ? [previous, event] : [event])!;
     this.knownHeads.set(record.address, structuredClone(selected));
+  }
+
+  private async parseProjections(events: NostrEvent[]): Promise<Array<{
+    event: NostrEvent;
+    record: OrderRecord;
+  } | null>> {
+    const parsed: Array<{ event: NostrEvent; record: OrderRecord } | null> = [];
+    // Bound crypto work from untrusted relay snapshots; retain input order for ties.
+    for (let offset = 0; offset < events.length; offset += 32) {
+      parsed.push(...await Promise.all(events.slice(offset, offset + 32).map(async event => {
+        try {
+          const snapshot = structuredClone(event);
+          return { event: snapshot, record: await parseProjectionEvent(snapshot, this.verify) };
+        } catch {
+          return null;
+        }
+      })));
+    }
+    return parsed;
   }
 
   constructor(
@@ -295,13 +318,11 @@ export class NostrOrderService {
   ): Promise<{ event: NostrEvent; record: OrderRecord } | undefined> {
     const valid: Array<{ event: NostrEvent; record: OrderRecord }> = [];
     const known = this.knownHeads.get(address);
-    for (const event of [...await this.relays.queryOrder(address), ...(known ? [known] : [])]) {
-      try {
-        const record = await parseProjectionEvent(event, this.verify);
-        if (record.address === address) valid.push({ event, record });
-      } catch {
-        // Untrusted relay data cannot become the current projection.
-      }
+    const candidates = await this.parseProjections([
+      ...await this.relays.queryOrder(address), ...(known ? [known] : [])
+    ]);
+    for (const candidate of candidates) {
+      if (candidate?.record.address === address) valid.push(candidate);
     }
     const current = replaceableOrder(valid.map(({ event }) => event));
     return current
@@ -364,13 +385,13 @@ export class NostrOrderService {
       string,
       Array<{ event: NostrEvent; record: OrderRecord }>
     >();
-    for (const event of events) {
-      try {
-        const record = await parseProjectionEvent(event, this.verify);
+    for (const candidate of await this.parseProjections(events)) {
+      if (candidate) {
+        const { event, record } = candidate;
         const candidates = byAddress.get(record.address) ?? [];
         candidates.push({ event, record });
         byAddress.set(record.address, candidates);
-      } catch {
+      } else {
         rejected += 1;
       }
     }
@@ -383,7 +404,7 @@ export class NostrOrderService {
         : undefined;
       if (selected) {
         records.push(selected.record);
-        await this.rememberProjection(selected.event);
+        this.rememberValidatedProjection(selected.event, selected.record);
       }
       rejected += Math.max(0, candidates.length - 1);
     }

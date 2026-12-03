@@ -1,5 +1,27 @@
 # Performance decisions consolidated in main
 
+## Independent async work audit — 2026-12-03
+
+Reviewed all 55 tracked production TypeScript modules and overlapped independent
+wallet/reservation and authority/outbox reads, outgoing terms hashing/discovery,
+token hashing/mint validation, cold socket/NIP-11 lookup, startup probe operations,
+and relay subscription starts. Order candidates validate in batches of at most
+32; retention reuses the checked snapshot instead of repeating verification.
+Financial mutations, transcript processing, signed readback and reconciliation
+retain their ordering. Concurrent startup failures drain siblings before AUTH
+key cleanup and close late sockets/subscriptions.
+
+Offline medians versus `14c2e50` were 42.672 → 21.237 ms for cold relay setup,
+132.316 → 59.092 ms for the startup probe, 75.579 → 27.355 ms for three relay
+subscriptions, and 29.034 → 12.098 ms for a 500-order parse. Transport operations
+simulate 20 ms, and order-book signature checks are stubbed. These measurements
+do not establish a live complete-swap speedup. See the
+[coverage, dependency review and reproducible benchmark](2026-12-03-async-hot-paths.md)
+and [raw samples](2026-12-03-async-hot-paths.json).
+
+Validation: 476 tests passed, seven skipped; production build/typecheck and
+`git diff --check` passed. No live-network swap benchmark was run.
+
 ## Relay-wait review and rejected observation races — 2026-10-11
 
 No additional runtime optimization accepted. First public ACK return with

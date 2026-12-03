@@ -1,0 +1,139 @@
+{
+  "baselineCommit": "14c2e50163abbacf9ce2ea5503e0530277f5211c",
+  "node": "v24.22.1",
+  "method": "offline, one warmup then seven samples; baseline completed before candidate; 20 ms simulated transport operations; order-book signature verification stubbed; cold service per sample",
+  "baseline": {
+    "delayMs": 20,
+    "coldRelay": {
+      "medianMs": 42.672,
+      "samplesMs": [
+        42.275,
+        40.496,
+        41.93,
+        43.201,
+        42.672,
+        42.889,
+        42.873
+      ]
+    },
+    "liveProbe": {
+      "medianMs": 132.316,
+      "samplesMs": [
+        134.58,
+        133.312,
+        133.332,
+        131.802,
+        130.965,
+        131.983,
+        132.316
+      ]
+    },
+    "subscriptions": {
+      "medianMs": 75.579,
+      "samplesMs": [
+        74.952,
+        75.951,
+        75.215,
+        76.325,
+        75.342,
+        75.85,
+        75.579
+      ]
+    },
+    "orderBooks": [
+      {
+        "count": 50,
+        "medianMs": 3.066,
+        "samplesMs": [
+          3.21,
+          3.066,
+          3.143,
+          3.17,
+          2.841,
+          3.036,
+          2.986
+        ]
+      },
+      {
+        "count": 500,
+        "medianMs": 29.034,
+        "samplesMs": [
+          29.034,
+          28.719,
+          28.458,
+          30.198,
+          30.563,
+          29.622,
+          28.304
+        ]
+      }
+    ]
+  },
+  "candidate": {
+    "delayMs": 20,
+    "coldRelay": {
+      "medianMs": 21.237,
+      "samplesMs": [
+        21.243,
+        21.17,
+        21.324,
+        20.305,
+        21.356,
+        21.237,
+        21.224
+      ]
+    },
+    "liveProbe": {
+      "medianMs": 59.092,
+      "samplesMs": [
+        61.317,
+        61.106,
+        60.902,
+        59.06,
+        58.229,
+        58.936,
+        59.092
+      ]
+    },
+    "subscriptions": {
+      "medianMs": 27.355,
+      "samplesMs": [
+        27.133,
+        27.355,
+        27.032,
+        26.783,
+        27.625,
+        27.506,
+        28.078
+      ]
+    },
+    "orderBooks": [
+      {
+        "count": 50,
+        "medianMs": 1.377,
+        "samplesMs": [
+          1.496,
+          1.245,
+          1.281,
+          1.243,
+          1.393,
+          1.377,
+          1.385
+        ]
+      },
+      {
+        "count": 500,
+        "medianMs": 12.098,
+        "samplesMs": [
+          11.983,
+          12.098,
+          11.674,
+          13.878,
+          12.487,
+          12.587,
+          11.591
+        ]
+      }
+    ]
+  }
+}

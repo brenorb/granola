@@ -180,7 +180,13 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
   }
 
   private async open(relay: string, auth: AuthHandler, fresh = false): Promise<InboxRelayConnection> {
-    const { connection, warmed } = await this.takeConnection(relay, fresh);
+    // Settle both branches before releasing a socket or reporting failure.
+    const [socket, info] = await Promise.allSettled([
+      this.takeConnection(relay, fresh),
+      this.info(relay)
+    ]);
+    if (socket.status === "rejected") throw socket.reason;
+    const { connection, warmed } = socket.value;
     let challengeSeen: (() => void) | undefined;
     const challengeReady = new Promise<void>((resolve) => {
       challengeSeen = resolve;
@@ -192,7 +198,8 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
     };
     connection.onauth = signer;
     try {
-      const authRequired = (await this.info(relay)).authRequired;
+      if (info.status === "rejected") throw info.reason;
+      const authRequired = info.value.authRequired;
       if (authRequired || warmed) {
         try {
           await connection.auth(signer);

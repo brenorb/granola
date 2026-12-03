@@ -554,6 +554,61 @@ async function takerAwaitingFillVerification(): Promise<{
 }
 
 describe("GranolaCoordinatorEffects", () => {
+  it("hashes outgoing terms while inbox discovery is pending", async () => {
+    const { effects, nostr } = harness();
+    let release!: (value: { event: null; eventId: null; relays: string[] }) => void;
+    nostr.discoverInbox.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    effects["outgoingBody"] = () => { throw new Error("staging reached"); };
+    const digest = vi.spyOn(crypto.subtle, "digest");
+    try {
+      const current = baseSession();
+      current.role = "taker";
+      current.terms.baseKeyset = "0011223344556677";
+      current.terms.quoteKeyset = "0077665544332211";
+      const pending = effects.performExternal(externalInput({ kind: "stage_reserve_propose" }, current));
+      const rejected = expect(pending).rejects.toThrow("staging reached");
+      expect(nostr.discoverInbox).toHaveBeenCalledOnce();
+      expect(digest).toHaveBeenCalledOnce();
+      release({ event: null, eventId: null, relays: [...INBOX_RELAYS] });
+      await rejected;
+    } finally { digest.mockRestore(); }
+  });
+
+  it.each(["fingerprint", "prepare", "reconcile"])("overlaps wallet and reservation reads during %s", async operation => {
+    const { effects, wallet, reservations, cashu } = harness();
+    const current = baseSession();
+    let releaseWallet!: (value: WalletState) => void;
+    wallet.load.mockResolvedValue(walletState()).mockImplementationOnce(() => new Promise(resolve => {
+      releaseWallet = resolve;
+    }));
+    reservations.load.mockResolvedValue({ version: 1, revision: 0, reservations: [] });
+    cashu.prepareOutgoingLock.mockResolvedValue(preparedOperation());
+    if (operation === "reconcile") {
+      current.privateState.cashuOperation = {
+        operationId: "11111111-1111-4111-8111-111111111114",
+        leg: "base", kind: "outgoing-lock", status: "completed", preparedAt: NOW - 1,
+        inputsReserved: true, artifact: preparedOperation(),
+        result: {
+          mintUrl: current.terms.baseMint, unit: "sat", proofs: [],
+          walletMutation: "replace", lockedToken: "synthetic-lock", amount: "20", proofCount: 1
+        }
+      };
+    }
+    const pending = operation === "fingerprint"
+      ? effects.externalFingerprintMaterial({ kind: "prepare_base_lock" }, current)
+      : effects.performExternal(externalInput({ kind: operation === "prepare" ? "prepare_base_lock" : "reconcile_wallet" }, current));
+    expect(reservations.load).toHaveBeenCalledOnce();
+    expect(cashu.prepareOutgoingLock).not.toHaveBeenCalled();
+    expect(wallet.save).not.toHaveBeenCalled();
+    expect(reservations.release).not.toHaveBeenCalled();
+    releaseWallet(walletState());
+    await pending;
+    if (operation === "reconcile") {
+      expect(reservations.release).toHaveBeenCalledOnce();
+      expect(wallet.save.mock.invocationCallOrder[0]).toBeLessThan(reservations.release.mock.invocationCallOrder[0]!);
+    }
+  });
+
   it.each(["reuse", "expired", "expired while awaiting", "failed", "different session", "different identity"])(
     "prefetches inbox without blocking the registration checkpoint and handles %s",
     async scenario => {
@@ -581,7 +636,7 @@ describe("GranolaCoordinatorEffects", () => {
       if (scenario === "failed") rejectDiscovery(new Error("relay unavailable"));
       else resolveDiscovery(discovered);
       // Stop after discovery; the full integration tests exercise message creation and settlement.
-      effects["outgoingBody"] = async () => { throw new Error("discovery complete"); };
+      effects["outgoingBody"] = () => { throw new Error("discovery complete"); };
       if (scenario === "different session") registered.sessionId = "99".repeat(32);
       if (scenario === "different identity") registered.privateState.nostrPrivateKey = "08".repeat(32);
       const input = externalInput({ kind: "stage_reserve_propose" }, registered);

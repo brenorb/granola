@@ -557,8 +557,10 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
   ): Promise<unknown> {
     if (!action.kind.startsWith("prepare_")) return null;
     return this.withWalletLock(async () => {
-      const wallet = await this.wallet.load();
-      const reservations = await this.reservations.load();
+      const [wallet, reservations] = await Promise.all([
+        this.wallet.load(),
+        this.reservations.load()
+      ]);
       const slot = action.kind.includes("base") ? "base" : "quote";
       const leg = slotLeg(session, slot);
       if (action.kind.endsWith("_lock")) {
@@ -987,20 +989,22 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
     const cacheKey = this.inboxPrefetchKey(session, type);
     const prefetched = this.inboxPrefetch.get(cacheKey);
     this.inboxPrefetch.delete(cacheKey);
-    const discoveryStarted = performance.now();
-    let discovered = prefetched && now < prefetched.expiresAt
-      ? await prefetched.result
-      : null;
-    const discoveryNow = now + (performance.now() - discoveryStarted) / 1_000;
-    if (prefetched && discoveryNow >= prefetched.expiresAt) discovered = null;
-    if (discovered) {
-      try { if (discovered.event) validateInboxList(discovered.event, recipient, Math.floor(discoveryNow)); }
-      catch { discovered = null; }
-    }
-    discovered ??= await this.discoverOutgoingInbox(session, type);
     const terms = granolaTerms(session);
-    const hash = await termsHash(terms);
-    const body = await this.outgoingBody(session, type, now);
+    const discoveryStarted = performance.now();
+    const discover = async (): Promise<DiscoveredTradeInbox> => {
+      let discovered = prefetched && now < prefetched.expiresAt
+        ? await prefetched.result
+        : null;
+      const discoveryNow = now + (performance.now() - discoveryStarted) / 1_000;
+      if (prefetched && discoveryNow >= prefetched.expiresAt) discovered = null;
+      if (discovered) {
+        try { if (discovered.event) validateInboxList(discovered.event, recipient, Math.floor(discoveryNow)); }
+        catch { discovered = null; }
+      }
+      return discovered ?? this.discoverOutgoingInbox(session, type);
+    };
+    const [discovered, hash] = await Promise.all([discover(), termsHash(terms)]);
+    const body = this.outgoingBody(session, type, now);
     const expiresAt = Math.min(session.plan.reservationExpiresAt, now + 3_600);
     if (expiresAt <= now) throw new Error("Trade message deadline has passed");
 
@@ -1151,11 +1155,11 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       : participant(session, "makerSessionPubkey");
   }
 
-  private async outgoingBody(
+  private outgoingBody(
     session: TradeSession,
     type: AtomicSwapMessageType,
     now: number
-  ): Promise<AtomicSwapBody> {
+  ): AtomicSwapBody {
     const schema = "granola/atomic-swap-body/v1" as const;
     const transcript = session.privateState.transcript;
     const htlcHash = session.privateState.htlcHash;
@@ -1631,8 +1635,10 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
     const expected = expectedLock(session, slot);
     if (action.endsWith("_lock")) this.prefetchNextInbox(session, now);
     return this.withWalletLock(async () => {
-      const walletBefore = await this.wallet.load();
-      const reservations = await this.reservations.load();
+      const [walletBefore, reservations] = await Promise.all([
+        this.wallet.load(),
+        this.reservations.load()
+      ]);
       let artifact: PreparedTradeOperation;
       if (action.endsWith("_lock")) {
         const pocket = unreservedPocket(
@@ -1786,7 +1792,10 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       throw new Error("Cashu result is not checkpointed for reconciliation");
     }
     await this.withWalletLock(async () => {
-      const wallet = await this.wallet.load();
+      const [wallet, reservations] = await Promise.all([
+        this.wallet.load(),
+        this.reservations.load()
+      ]);
       const output = {
         mintUrl: operation.result!.mintUrl,
         unit: operation.result!.unit,
@@ -1799,7 +1808,6 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
           })
         : reconcileExactProofOutputs(wallet, output);
       if (reconciled !== wallet) await this.wallet.save(reconciled);
-      const reservations = await this.reservations.load();
       await this.reservations.release(reservations.revision, {
         sessionId: session.sessionId,
         proofSecrets: operation.artifact.spentSecrets

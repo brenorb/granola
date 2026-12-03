@@ -57,6 +57,33 @@ class FakeConnection implements InboxRelayConnection {
 }
 
 describe("nostr-tools inbox relay port", () => {
+  it("starts capability lookup while connecting and closes the socket if lookup fails", async () => {
+    let connect!: (value: InboxRelayConnection) => void;
+    let failInfo!: (reason: Error) => void;
+    const connection = new FakeConnection();
+    const close = vi.spyOn(connection, "close");
+    const fetchInfo = vi.fn(() => new Promise<Response>((_resolve, reject) => { failInfo = reject; }));
+    const port = new NostrToolsInboxRelayPort(
+      () => new Promise(resolve => { connect = resolve; }), fetchInfo
+    );
+    const pending = port.publish(relayUrl, event(), vi.fn());
+    const rejected = expect(pending).rejects.toThrow("NIP-11 unavailable");
+    expect(fetchInfo).toHaveBeenCalledOnce();
+    failInfo(new Error("NIP-11 unavailable"));
+    connect(connection);
+    await rejected;
+    expect(close).toHaveBeenCalledOnce();
+    expect(connection.published).toEqual([]);
+  });
+
+  it("observes capability failures even when the connection also fails", async () => {
+    const port = new NostrToolsInboxRelayPort(
+      async () => { throw new Error("socket unavailable"); },
+      async () => { throw new Error("NIP-11 unavailable"); }
+    );
+    await expect(port.publish(relayUrl, event(), vi.fn())).rejects.toThrow("socket unavailable");
+  });
+
   it.each([false, true])("handles a cached optional AUTH challenge (present=%s) without waiting for a new challenge", async present => {
     const connections: FakeConnection[] = [];
     const port = new NostrToolsInboxRelayPort(async () => {

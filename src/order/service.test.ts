@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 
 import type { RelayReceipt } from "../nostr/relay.js";
@@ -107,6 +107,45 @@ function entry(
 }
 
 describe("NostrOrderService", () => {
+  it("validates bounded batches concurrently and retains cancellations despite invalid candidates", async () => {
+    const relay = new FakeRelay();
+    const verify = vi.fn(() => true);
+    const service = new NostrOrderService(new FakeSigner(), relay, verify);
+    const initial = await service.stage(open());
+    const canceled = await service.stage(cancelOrder(open()));
+    relay.marketEvents = [
+      ...Array.from({ length: 33 }, (_, index) => ({
+        ...initial.projection, id: (index + 100).toString(16).padStart(64, "0")
+      })),
+      canceled.projection,
+      { ...initial.projection, id: "e".repeat(64), tags: initial.projection.tags.filter(tag => tag[0] !== "m") }
+    ];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let calls = 0;
+    const spy = vi.spyOn(crypto.subtle, "digest").mockImplementation(async (algorithm, data) => {
+      if (++calls > 1) await gate; // Allow the query's market ID to resolve first.
+      return digest(algorithm, data);
+    });
+    try {
+      const pending = service.loadBook({
+        baseUnit: "sat", baseMint: "https://mint.example",
+        quoteUnit: "usd", quoteMint: "https://quote.example"
+      }, 1_700_000_100);
+      await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(32));
+      release();
+      const result = await pending;
+      expect(result.book.asks).toEqual([]);
+      expect(result.rejected).toBe(34);
+      // Each of the 35 candidates is checked once; retaining the selected head
+      // must not repeat signature verification or its market hashes.
+      expect(verify).toHaveBeenCalledTimes(35);
+      relay.marketEvents = [];
+      expect((await service.loadBook(result.book.market, 1_700_000_100)).book.asks).toEqual([]);
+    } finally { release(); spy.mockRestore(); }
+  });
+
   it("waits for a delayed cancellation rather than accepting a fast stale book or current-order response", async () => {
     const relay = new FakeRelay();
     const testKey = generateSecretKey();

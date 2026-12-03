@@ -542,35 +542,34 @@ export async function probeInboxRelayLive(input: {
     validateInboxList(inboxList, recipient, now);
     validateGiftWrap(wrapper, recipient, now);
 
-    await port.publish(
-      relay,
-      inboxList,
-      authHandler(relay, recipientKey, now)
-    );
-    const lists = await port.query(relay, {
-      ids: [inboxList.id], authors: [recipient], kinds: [10050], limit: 1
-    }, authHandler(relay, recipientKey, now));
-    await port.publish(
-      relay,
-      wrapper,
-      authHandler(relay, senderKey, now)
-    );
+    // These publications use isolated AUTH connections. Drain every branch on
+    // failure before the finally block clears keys used by its auth handler.
+    const publications = await Promise.allSettled([
+      port.publish(relay, inboxList, authHandler(relay, recipientKey, now)),
+      port.publish(relay, wrapper, authHandler(relay, senderKey, now))
+    ]);
+    for (const publication of publications) {
+      if (publication.status === "rejected") throw publication.reason;
+    }
     const filter = immutableSnapshot({
       ids: [wrapper.id],
       kinds: [1059],
       "#p": [recipient],
       limit: 1
     });
-    const recipientEvents = await port.query(
-      relay,
-      filter,
-      authHandler(relay, recipientKey, now)
-    );
-    const otherEvents = await port.query(
-      relay,
-      filter,
-      authHandler(relay, otherKey, now)
-    );
+    const [listResult, recipientResult, otherResult] = await Promise.allSettled([
+      port.query(relay, {
+        ids: [inboxList.id], authors: [recipient], kinds: [10050], limit: 1
+      }, authHandler(relay, recipientKey, now)),
+      port.query(relay, filter, authHandler(relay, recipientKey, now)),
+      port.query(relay, filter, authHandler(relay, otherKey, now))
+    ]);
+    if (listResult.status === "rejected") throw listResult.reason;
+    if (recipientResult.status === "rejected") throw recipientResult.reason;
+    if (otherResult.status === "rejected") throw otherResult.reason;
+    const lists = listResult.value;
+    const recipientEvents = recipientResult.value;
+    const otherEvents = otherResult.value;
     const listReadback = lists.some((event) => {
       try {
         return validateInboxList(event, recipient, now).event.id === inboxList.id;

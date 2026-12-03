@@ -81,6 +81,40 @@ function hex(bytes: Uint8Array): string {
 }
 
 describe("live trade inbox subscription", () => {
+  it.each([false, true])("starts relays concurrently and drains a late connection (failure=%s)", async failure => {
+    const port = new FakeRelayPort();
+    const subscribe = port.subscribe.bind(port);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const starting = vi.spyOn(port, "subscribe").mockImplementation(async (...args) => {
+      if (args[0] === "wss://a.example") {
+        if (failure) throw new Error("offline");
+      } else {
+        await gate;
+        // AUTH must still have access to its retained key after its sibling fails.
+        expect((await args[2]("late challenge")).pubkey).toBe(recipientPubkey);
+      }
+      return subscribe(...args);
+    });
+    let settled = false;
+    const pending = startTradeSubscription(input(port)).finally(() => { settled = true; });
+    const outcome = failure ? expect(pending).rejects.toThrow("Inbox relay subscription failed") : undefined;
+    expect(starting).toHaveBeenCalledTimes(2);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    release();
+    if (outcome) {
+      await outcome;
+      expect(port.subscriptions).toHaveLength(1);
+      expect(port.subscriptions[0]!.close).toHaveBeenCalledOnce();
+    } else {
+      const subscription = await pending;
+      expect(port.subscriptions).toHaveLength(2);
+      subscription.stop();
+      expect(port.subscriptions.every(value => value.close.mock.calls.length === 1)).toBe(true);
+    }
+  });
+
   it("opens one exact authenticated persistent filter per canonical relay", async () => {
     const port = new FakeRelayPort();
     const subscription = await startTradeSubscription(input(port));
