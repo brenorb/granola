@@ -7,6 +7,8 @@ import {
   type AuthHandler
 } from "./inbox.js";
 import type { PersistentInboxSubscription } from "./inbox-relay.js";
+import { eventBytes, withinEventBudget } from "./event-budget.js";
+import { RESOURCE_LIMITS } from "../core/resource-limits.js";
 
 export interface TradeSubscriptionCallbacks {
   onevent(event: NostrEvent): void;
@@ -102,7 +104,10 @@ export async function startTradeSubscription(
     const since = timestamp(input.cursor.since, "Trade subscription cursor");
     const relays = normalizeInboxListRelays(input.inboxRelays);
     const seen = new Set<string>();
-    let eventQueue = Promise.resolve();
+    const pending: Array<{ event: NostrEvent; relay: string; bytes: number }> = [];
+    let pendingBytes = 0;
+    let processing = false;
+    let active = false;
 
     const stop = (): void => {
       if (stopped) return;
@@ -119,8 +124,24 @@ export async function startTradeSubscription(
         }
       }
       opened.length = 0;
+      pending.length = 0;
+      pendingBytes = 0;
       seen.clear();
       retainedKey.fill(0);
+    };
+
+    const drain = (): void => {
+      if (processing) return;
+      processing = true;
+      void Promise.resolve().then(async () => {
+        while (!stopped && pending.length) {
+          const item = pending.shift()!;
+          active = true;
+          try { await input.onEvent(item.event, item.relay); }
+          catch { reportSafely(input.onError, { relay: item.relay, kind: "event_callback", message: "Trade inbox event callback failed" }); }
+          finally { active = false; if (!stopped) pendingBytes -= item.bytes; }
+        }
+      }).finally(() => { processing = false; if (!stopped && pending.length) drain(); });
     };
 
     // Every relay has its own AUTH connection. Wait for all starts before
@@ -128,7 +149,7 @@ export async function startTradeSubscription(
     const starts = await Promise.allSettled(relays.map(async relay => {
       const subscription = await input.port.subscribe(
         relay,
-        { kinds: [1059], "#p": [input.recipientPubkey], since },
+        { kinds: [1059], "#p": [input.recipientPubkey], since, limit: RESOURCE_LIMITS.liveQueueEvents },
         async (challenge) => createNip42AuthEvent(
           relay,
           challenge,
@@ -137,20 +158,17 @@ export async function startTradeSubscription(
         ),
         {
           onevent: (event) => {
-            if (stopped || seen.has(event.id)) return;
+            if (stopped || !withinEventBudget(event) || seen.has(event.id)) return;
+            const bytes = eventBytes(event);
+            if (pending.length + (active ? 1 : 0) >= RESOURCE_LIMITS.liveQueueEvents || pendingBytes + bytes > RESOURCE_LIMITS.liveQueueBytes) {
+              stop();
+              reportSafely(input.onError, { relay, kind: "relay_closed", message: "Inbox relay subscription closed unexpectedly" });
+              return;
+            }
             seen.add(event.id);
-            const snapshot = structuredClone(event);
-            eventQueue = eventQueue
-              .then(async () => {
-                if (!stopped) await input.onEvent(snapshot, relay);
-              })
-              .catch(() => {
-                reportSafely(input.onError, {
-                  relay,
-                  kind: "event_callback",
-                  message: "Trade inbox event callback failed"
-                });
-              });
+            if (seen.size > RESOURCE_LIMITS.seenEventIds) seen.delete(seen.values().next().value!);
+            pending.push({ event: structuredClone(event), relay, bytes });
+            drain();
           },
           onclose: () => {
             if (!stopped) {
@@ -163,7 +181,8 @@ export async function startTradeSubscription(
           }
         }
       );
-      opened.push({ relay, subscription });
+      if (stopped) subscription.close("granola subscription input limit reached");
+      else opened.push({ relay, subscription });
     }));
     const failed = starts.findIndex(result => result.status === "rejected");
     if (failed !== -1) {

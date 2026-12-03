@@ -1,0 +1,69 @@
+export const RESOURCE_LIMITS = Object.freeze({
+  urlCharacters: 2048,
+  integerDigits: 32,
+  acceptableMints: 8,
+  eventContentBytes: 32 * 1024,
+  eventBytes: 48 * 1024,
+  eventTags: 64,
+  tagItems: 8,
+  queryEvents: 512,
+  queryBytes: 8 * 1024 * 1024,
+  liveQueueEvents: 64,
+  liveQueueBytes: 2 * 1024 * 1024,
+  seenEventIds: 1024,
+  jsonDepth: 64,
+  jsonNodes: 200_000,
+  containerItems: 4096,
+  stringBytes: 64 * 1024,
+  privateStoreBytes: 8 * 1024 * 1024,
+  sessionBytes: 512 * 1024
+});
+
+export class ResourceLimitError extends Error {
+  constructor() { super("Resource limit reached; retry after reducing the workload"); this.name = "ResourceLimitError"; }
+}
+
+const utf8 = new TextEncoder();
+export function boundedTextBytes(value: string, maxBytes: number): number {
+  if (value.length > maxBytes) throw new ResourceLimitError();
+  const bytes = utf8.encode(value).length;
+  if (bytes > maxBytes) throw new ResourceLimitError();
+  return bytes;
+}
+
+/** Bound structure before serialization, crypto or deep cloning. Cycles exhaust a finite node/depth budget. */
+export function boundedJsonBytes(value: unknown, maxBytes: number): number {
+  const pending: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }];
+  let bytes = 0;
+  let nodes = 0;
+  while (pending.length) {
+    const item = pending.pop()!;
+    if (++nodes > RESOURCE_LIMITS.jsonNodes || item.depth > RESOURCE_LIMITS.jsonDepth) throw new ResourceLimitError();
+    const current = item.value;
+    if (typeof current === "string") {
+      boundedTextBytes(current, Math.min(maxBytes, RESOURCE_LIMITS.stringBytes));
+      bytes += utf8.encode(JSON.stringify(current)).length;
+    } else if (current === null || typeof current === "boolean" || typeof current === "number") {
+      if (typeof current === "number" && !Number.isFinite(current)) throw new ResourceLimitError();
+      bytes += String(current).length;
+    } else if (Array.isArray(current)) {
+      if (current.length > RESOURCE_LIMITS.containerItems) throw new ResourceLimitError();
+      bytes += 2 + Math.max(0, current.length - 1);
+      for (const value of current) pending.push({ value, depth: item.depth + 1 });
+    } else if (current && typeof current === "object") {
+      const keys = Object.keys(current);
+      if (keys.length > RESOURCE_LIMITS.containerItems) throw new ResourceLimitError();
+      bytes += 2;
+      for (const key of keys) {
+        const descriptor = Object.getOwnPropertyDescriptor(current, key);
+        if (!descriptor || !("value" in descriptor)) throw new ResourceLimitError();
+        if (descriptor.value === undefined) continue; // JSON omits optional object fields.
+        boundedTextBytes(key, RESOURCE_LIMITS.stringBytes);
+        bytes += utf8.encode(JSON.stringify(key)).length + 2;
+        pending.push({ value: descriptor.value, depth: item.depth + 1 });
+      }
+    } else { throw new ResourceLimitError(); }
+    if (bytes > maxBytes || nodes + pending.length > RESOURCE_LIMITS.jsonNodes) throw new ResourceLimitError();
+  }
+  return bytes;
+}

@@ -1,5 +1,6 @@
 // Approved exact public messages. Never admit a prefix, interpolation, cause or remote detail.
 export const PUBLIC_ERROR_MESSAGES: ReadonlySet<string> = new Set([
+  "Resource limit reached; retry after reducing the workload",
   "A quote refund requires a locked quote leg",
   "A refund requires a locked leg",
   "A staged trade outbox cannot be cleared before acknowledgement",

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { getPublicKey, verifyEvent } from "nostr-tools";
+import { RESOURCE_LIMITS } from "../core/resource-limits.js";
 
 import type { NostrEvent } from "../order/events.js";
 import {
@@ -127,7 +128,8 @@ describe("live trade inbox subscription", () => {
       expect(opened.filter).toEqual({
         kinds: [1059],
         "#p": [recipientPubkey],
-        since
+        since,
+        limit: 64
       });
       const auth = await opened.auth("challenge");
       expect(auth.kind).toBe(22242);
@@ -162,6 +164,28 @@ describe("live trade inbox subscription", () => {
       inboxRelays: ["wss://a.example", "wss://a.example/"]
     })).rejects.toThrow(/duplicate/i);
     expect(port.subscriptions).toHaveLength(0);
+  });
+
+  it("closes an overflowing queue, drops retained work and leaves the durable cursor unchanged", async () => {
+    const port = new FakeRelayPort();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const errors: TradeSubscriptionError[] = [];
+    const onEvent = vi.fn(async () => gate);
+    const settings = input(port, { onEvent, onError: error => errors.push(error) });
+    const subscription = await startTradeSubscription(settings);
+    port.subscriptions[0]!.callbacks.onevent(wrapper("00".repeat(32)));
+    await vi.waitFor(() => expect(onEvent).toHaveBeenCalledOnce());
+    for (let i = 1; i <= RESOURCE_LIMITS.liveQueueEvents; i++) {
+      port.subscriptions[0]!.callbacks.onevent(wrapper(i.toString(16).padStart(64, "0")));
+    }
+    expect(port.subscriptions.every(value => value.close.mock.calls.length === 1)).toBe(true);
+    expect(errors.at(-1)?.kind).toBe("relay_closed");
+    expect(settings.cursor.since).toBe(since);
+    release();
+    await Promise.resolve();
+    expect(onEvent).toHaveBeenCalledOnce();
+    subscription.stop();
   });
 
   it("deduplicates relay replays and serializes event processing", async () => {

@@ -1,0 +1,21 @@
+import { describe, expect, it, vi } from "vitest";
+import { RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes, boundedTextBytes } from "./resource-limits.js";
+
+describe("resource budgets", () => {
+  it("counts UTF-8 bytes and JSON escaping before accepting text", () => {
+    expect(boundedTextBytes("é", 2)).toBe(2);
+    expect(() => boundedTextBytes("é", 1)).toThrow(ResourceLimitError);
+    expect(() => boundedJsonBytes({ value: "\n".repeat(100) }, 150)).toThrow(ResourceLimitError);
+  });
+  it("bounds cycles, nesting and container fanout without recursive traversal", () => {
+    const cyclic: unknown[] = []; cyclic.push(cyclic);
+    expect(() => boundedJsonBytes(cyclic, 10000)).toThrow(ResourceLimitError);
+    expect(() => boundedJsonBytes(Array(RESOURCE_LIMITS.containerItems + 1).fill(null), 10000)).toThrow(ResourceLimitError);
+  });
+  it("never invokes getters while checking a structured value", () => {
+    const getter = vi.fn(() => "offline-private-marker");
+    const value = Object.defineProperty({}, "value", { enumerable: true, get: getter });
+    expect(() => boundedJsonBytes(value, 1000)).toThrow(ResourceLimitError);
+    expect(getter).not.toHaveBeenCalled();
+  });
+});

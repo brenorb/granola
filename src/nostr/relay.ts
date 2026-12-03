@@ -2,6 +2,8 @@ import { publicRelayFailure } from "../core/public-error.js";
 import type { Filter } from "nostr-tools/filter";
 import { SimplePool } from "nostr-tools/pool";
 import { withDeadline } from "../core/deadline.js";
+import { EventCollectionBudget, withinEventBudget } from "./event-budget.js";
+import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
 
 import type { NostrEvent } from "../order/events.js";
 
@@ -48,8 +50,10 @@ function relayError(error: unknown): string {
 }
 
 function uniqueEvents(events: NostrEvent[]): NostrEvent[] {
+  if (events.length > RESOURCE_LIMITS.queryEvents * 4) throw new ResourceLimitError();
   const byId = new Map<string, NostrEvent>();
-  for (const event of events) byId.set(event.id, event);
+  const budget = new EventCollectionBudget();
+  for (const event of events) if (withinEventBudget(event) && budget.add(event)) byId.set(event.id, event);
   return [...byId.values()];
 }
 

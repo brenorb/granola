@@ -1,5 +1,7 @@
 import { Relay, type EventTemplate } from "nostr-tools";
 import { withDeadline } from "../core/deadline.js";
+import { EventCollectionBudget, withinEventBudget } from "./event-budget.js";
+import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
 
 import { normalizePublicRelay } from "./relay.js";
 import type { NostrEvent } from "../order/events.js";
@@ -271,13 +273,15 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
   ): Promise<NostrEvent[]> {
     return await new Promise<NostrEvent[]>((resolve, reject) => {
       const events: NostrEvent[] = [];
+      const budget = new EventCollectionBudget(undefined, undefined, false);
+      let received = 0;
       let settled = false;
       let subscription: { close(reason?: string): void } | undefined;
       const finish = (result: () => void): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
-        subscription?.close("granola query complete");
+        try { subscription?.close("granola query complete"); } catch { /* Cleanup cannot suppress the result. */ }
         result();
       };
       const timeout = setTimeout(() => finish(() => reject(new Error("Inbox relay query timed out"))), this.queryTimeoutMs);
@@ -285,6 +289,13 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
         subscription = connection.subscribe([filter], {
           onevent: (event) => {
             if (settled) return;
+            if (++received > RESOURCE_LIMITS.queryEvents * 4) {
+              finish(() => reject(new ResourceLimitError()));
+              return;
+            }
+            if (!withinEventBudget(event)) return;
+            try { if (!budget.add(event)) return; }
+            catch (error) { finish(() => reject(error)); return; }
             const candidate = structuredClone(event);
             events.push(candidate);
             try {
@@ -296,7 +307,7 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
           oneose: () => finish(() => resolve(events)),
           onclose: (reason) => finish(() => reject(new Error(`Inbox relay closed query: ${reason}`)))
         });
-        if (settled) subscription.close("granola query complete");
+        if (settled) { try { subscription.close("granola query complete"); } catch { /* Already settled. */ } }
       } catch (error) {
         finish(() => reject(error));
       }
@@ -322,7 +333,7 @@ export class NostrToolsInboxRelayPort implements InboxRelayPort {
     try {
       subscription = connection.subscribe([structuredClone(filter)], {
         onevent: (event) => {
-          if (!closed) callbacks.onevent(structuredClone(event));
+          if (!closed && withinEventBudget(event)) callbacks.onevent(event);
         },
         // EOSE ends the stored backlog, not the live subscription.
         oneose: () => undefined,

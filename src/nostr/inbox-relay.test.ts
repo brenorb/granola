@@ -4,6 +4,7 @@ import { finalizeEvent, getPublicKey, verifyEvent, type EventTemplate } from "no
 import type { NostrEvent } from "../order/events.js";
 import { createInboxList, createNip42AuthEvent, publishInboxList } from "./inbox.js";
 import { NostrToolsInboxRelayPort, type InboxRelayConnection } from "./inbox-relay.js";
+import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
 
 const key = (last: number): Uint8Array => {
   const bytes = new Uint8Array(32);
@@ -57,6 +58,22 @@ class FakeConnection implements InboxRelayConnection {
 }
 
 describe("nostr-tools inbox relay port", () => {
+  it("rejects oversized query snapshots and still settles when subscription cleanup throws", async () => {
+    const connection = new FakeConnection();
+    const close = vi.spyOn(connection, "close");
+    connection.subscribe = (_filters, callbacks) => {
+      queueMicrotask(() => {
+        const candidate = event();
+        for (let i = 0; i <= RESOURCE_LIMITS.queryEvents; i++) callbacks.onevent({ ...candidate, id: i.toString(16).padStart(64, "0") });
+      });
+      return { close: () => { throw new Error("offline cleanup failure"); } };
+    };
+    const port = new NostrToolsInboxRelayPort(async () => connection,
+      async () => new Response(JSON.stringify({ supported_nips: [], limitation: {} })));
+    await expect(port.query(relayUrl, {}, vi.fn())).rejects.toBeInstanceOf(ResourceLimitError);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("bounds stalled NIP-11 bodies and closes connections that arrive after timeout", async () => {
     vi.useFakeTimers();
     const connection = new FakeConnection();
