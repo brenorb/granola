@@ -296,6 +296,23 @@ function setWalletAppliedRefund(
 }
 
 describe("atomic swap coordinator action planning", () => {
+  it("lets refund recovery bypass stale inbox and outbox work", () => {
+    const current = session("maker", "refunding");
+    markLockReady(current, "base");
+    current.phase = "waiting_base_refund";
+    current.privateState.inbox.status = "staged";
+    current.privateState.outbox = {
+      status: "staged", message: { expires_at: current.plan.makerClaimCutoff }
+    } as TradeSession["privateState"]["outbox"];
+    const eligible = current.plan.longLocktime + current.plan.refundGuardSeconds + 1;
+    expect(nextCoordinatorAction(current, eligible).kind).toBe("observe_base");
+    current.privateState.outbox = null;
+    current.privateState.pendingIncoming = {
+      validation: { status: "unvalidated" }
+    } as TradeSession["privateState"]["pendingIncoming"];
+    expect(nextCoordinatorAction(current, eligible).kind).toBe("observe_base");
+  });
+
   it.each(["maker", "taker"] as const)("yields while %s waits for refund eligibility", role => {
     const current = session(role, "refunding");
     const leg = role === "maker" ? "base" : "quote";

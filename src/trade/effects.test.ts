@@ -1137,6 +1137,22 @@ describe("GranolaCoordinatorEffects", () => {
     });
   });
 
+  it("persists a redacted validation rejection and leaves recovery selectable", async () => {
+    const { effects } = harness();
+    const current = baseSession();
+    current.privateState.pendingIncoming = {
+      validation: { status: "unvalidated", checkedAt: null, error: null }
+    } as TradeSession["privateState"]["pendingIncoming"];
+    Object.assign(effects, { openIncoming: vi.fn(async () => { throw new Error("untrusted remote detail"); }) });
+    const rejected = await effects.performExternal(externalInput({ kind: "validate_incoming" }, current));
+    expect(rejected.revision).toBe(current.revision + 1);
+    expect(rejected.privateState.pendingIncoming?.validation).toEqual({
+      status: "rejected", checkedAt: NOW, error: "Incoming message validation failed"
+    });
+    const recovered = await effects.applyLocal({ session: rejected, action: { kind: "enter_recovery" }, now: NOW });
+    expect(recovered.privateState.pendingIncoming).toBeNull();
+  });
+
   it("polls with the bounded NIP-17 lookback and skips replayed wrappers", async () => {
     const { effects, nostr } = harness();
     const current = baseSession();

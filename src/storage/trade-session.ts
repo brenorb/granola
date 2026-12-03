@@ -1777,7 +1777,11 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
     ) throw new Error("Trade outbox retry artifact regressed or changed");
   } else if (currentOutbox?.status === "staged" && nextOutbox === null) {
     const accepted = next.privateState.transcript.accepted.at(-1);
-    if (
+    const abandonedForRecovery =
+      ["refunding", "failed"].includes(next.privateState.transcript.choreography.phase) &&
+      canonicalJson(current.privateState.transcript.accepted) ===
+        canonicalJson(next.privateState.transcript.accepted);
+    if (!abandonedForRecovery && (
       accepted?.messageId !== currentOutbox.message.message_id ||
       accepted.rumorId !== currentOutbox.rumor.id ||
       accepted.type !== currentOutbox.message.type ||
@@ -1785,7 +1789,7 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
       accepted.recipientPubkey !== currentOutbox.message.recipient_pubkey ||
       canonicalJson(next.privateState.transcript.choreography) !==
         canonicalJson(currentOutbox.nextChoreography)
-    ) {
+    )) {
       throw new Error("A staged trade outbox cannot be cleared before acknowledgement");
     }
   }

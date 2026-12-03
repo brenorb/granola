@@ -886,6 +886,26 @@ describe("trade session v2 repository", () => {
       .rejects.toThrow(/outbox.*before acknowledgement/i);
   });
 
+  it("durably abandons a staged outbox only when leaving negotiation for recovery", async () => {
+    const driver = new MemoryStorageDriver();
+    const repository = new TradeSessionRepository(driver);
+    const staged = structuredClone(session);
+    staged.privateState.outbox!.status = "staged";
+    await repository.save(staged, null);
+    const recovering = structuredClone(staged);
+    recovering.revision++;
+    recovering.updatedAt++;
+    recovering.phase = "waiting_base_refund";
+    recovering.privateState.transcript.choreography.phase = "refunding";
+    recovering.privateState.outbox = null;
+    await repository.save(recovering, staged.revision);
+    const restored = await new TradeSessionRepository(driver).get(sessionId);
+    expect(restored?.privateState.outbox).toBeNull();
+    expect(restored?.privateState.legs).toEqual(staged.privateState.legs);
+    expect(restored?.privateState.cashuOperation).toEqual(staged.privateState.cashuOperation);
+    expect(restored?.privateState.transcript.accepted).toEqual(staged.privateState.transcript.accepted);
+  });
+
   it("allows only the maker order key to sign the reserve acceptance handoff", async () => {
     const reserveAccept = structuredClone(session);
     reserveAccept.privateState.transcript.choreography.participants.takerSessionPubkey =

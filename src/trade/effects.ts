@@ -637,6 +637,10 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       }
       case "enter_recovery": {
         const next = bump(session, now);
+        // These messages are never accepted or retransmitted once settlement
+        // is abandoned. Existing lock journals retain the recovery capability.
+        next.privateState.pendingIncoming = null;
+        next.privateState.outbox = null;
         next.privateState.transcript.choreography.phase = "refunding";
         if (
           session.role === "maker" &&
@@ -1437,6 +1441,25 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
   }
 
   private async validateIncoming(
+    session: TradeSession,
+    now: number
+  ): Promise<TradeSession> {
+    try {
+      return await this.validateIncomingMessage(session, now);
+    } catch {
+      // Persist a redacted rejection so a poison message cannot be retried
+      // forever. Mint/network validation failures also conservatively abort
+      // negotiation; existing funds follow the same refund path.
+      const next = bump(session, now);
+      if (!next.privateState.pendingIncoming) throw new Error("Incoming message is missing");
+      next.privateState.pendingIncoming.validation = {
+        status: "rejected", checkedAt: now, error: "Incoming message validation failed"
+      };
+      return next;
+    }
+  }
+
+  private async validateIncomingMessage(
     session: TradeSession,
     now: number
   ): Promise<TradeSession> {

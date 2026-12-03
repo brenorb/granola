@@ -11,6 +11,18 @@ Reservation expiry does not restart an already-running recovery transition.
 
 Regression tests cover both refund legs and more than 200 idle browser polls.
 
+Recovery abandons unaccepted incoming messages and unsent private outboxes
+without appending either to the accepted transcript. Incoming validation
+failures become durable, redacted rejections. Late incoming checkpoints and
+expired deliveries select recovery before discovery/publication work. Once
+recovering, saved lock evidence drives observation/refund even if discovery
+or an obsolete negotiation message is still pending. Prepared mint operations
+remain subject to exact-output recovery; abandoning a message does not release
+its financial inputs.
+
+Storage regressions verify that dropping an outbox still fails during normal
+negotiation, and succeeds during recovery while retaining lock and mint journals.
+
 ## Durable public outbox
 
 The existing per-order outbox stores the latest complete signed projection. Financial

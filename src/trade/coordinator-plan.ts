@@ -278,6 +278,16 @@ export function nextCoordinatorAction(
   const cashu = session.privateState.cashuOperation;
   const publication = session.pendingOrderPublication;
   if (cashu?.status === "completed") return { kind: "reconcile_wallet" };
+  const recovering = ["refunding", "failed"].includes(session.privateState.transcript.choreography.phase);
+  if (recovering && cashu?.status !== "prepared" &&
+    !(cashu?.status === "wallet_applied" && cashu.kind === "refund")) {
+    if (exactCommittedRelease(session)) return { kind: "none" };
+    return recoveryAction(session, now) ?? { kind: "none" };
+  }
+  if (!recovering && (unsafeStagedDelivery(session, now) ||
+    (session.privateState.pendingIncoming !== null && now >= session.plan.makerClaimCutoff))) {
+    return { kind: "enter_recovery" };
+  }
   if (cashu?.status === "wallet_applied" && cashu.kind === "refund") {
     const releasableRefund =
       session.role === "maker" &&
