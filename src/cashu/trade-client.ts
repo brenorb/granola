@@ -1,4 +1,5 @@
 import { nonRegressingUnixClock, type NonRegressingUnixClock } from "../core/clock.js";
+import { mintClockBounds, type MintClockSample } from "./mint-clock.js";
 import {
   Amount,
   OutputData,
@@ -55,6 +56,7 @@ export interface CashuTradeDependencies {
   snapshot(wallet: Wallet, proofs: Proof[]): Promise<TradeMintSnapshot>;
   commitment(value: string): Promise<string>;
   recover(wallet: Wallet, preview: SwapPreview): Promise<SendResponse | undefined>;
+  sampleMintClock(mintUrl: string): Promise<MintClockSample>;
   waitForSpent?(wallet: Wallet, proofs: Proof[]): Promise<void>;
 }
 
@@ -234,6 +236,7 @@ function defaultDependencies(): CashuTradeDependencies {
   const cashu = new CashuClient();
   return {
     wallet: loadMintWallet,
+    sampleMintClock: mint => cashu.sampleMintClock(mint),
     waitForSpent: waitForProofsSpent,
     inspectToken(token) {
       return cashu.inspectToken(token);
@@ -321,12 +324,22 @@ export class CashuTradeClient {
     now?: () => number
   ) { this.now = nonRegressingUnixClock(now); }
 
-  private assertSubmissionTime(artifact: PreparedTradeOperation): void {
-    const now = this.now();
+  /** Refresh an idle recovery actor from the mint's clock, including after an offline wall-clock reset. */
+  async refreshClock(mintUrl: string): Promise<number> {
+    const bounds = mintClockBounds(await this.dependencies.sampleMintClock(mintUrl), mintUrl);
+    this.now(bounds.latest);
+    return bounds.latest;
+  }
+
+  private async assertSubmissionTime(artifact: PreparedTradeOperation): Promise<void> {
+    const sample = await this.dependencies.sampleMintClock(artifact.mintUrl);
+    const bounds = mintClockBounds(sample, artifact.mintUrl);
+    const now = this.now(bounds.latest);
     assertTrade(Number.isSafeInteger(now) && now >= 0, "submission-clock");
     const expected = artifact.expected;
     if (artifact.kind === "refund") {
-      assertTrade(now > expected.locktime + 60, "refund-cutoff-not-reached");
+      // The mint evaluates expiry: a fast local clock cannot authorize an early refund.
+      assertTrade(bounds.earliest > expected.locktime + 60, "refund-cutoff-not-reached");
     } else {
       const cutoff = artifact.kind === "outgoing-lock"
         ? expected.deadlines.short - 120 : expected.locktime - 120;
@@ -385,7 +398,7 @@ export class CashuTradeClient {
     if (!recovered) {
       projectedLockToken(artifact);
       assertUnspentProofs(preview.inputs, await wallet.checkProofsStates(preview.inputs));
-      this.assertSubmissionTime(artifact);
+      await this.assertSubmissionTime(artifact);
     }
     const completed = recovered
       ? { changeProofs: recovered.keep, lockedProofs: recovered.send }
@@ -462,7 +475,7 @@ export class CashuTradeClient {
     const preview = await assertArtifact(this.dependencies, artifact, "claim", expected);
     const wallet = await this.dependencies.wallet(artifact.mintUrl, artifact.unit);
     const recovered = await this.dependencies.recover(wallet, preview);
-    if (!recovered) this.assertSubmissionTime(artifact);
+    if (!recovered) await this.assertSubmissionTime(artifact);
     const proofs = recovered?.keep ?? await completeHtlcClaim(wallet, preview, settlementPrivateKey);
     return this.completedSpend(artifact, proofs);
   }
@@ -496,7 +509,7 @@ export class CashuTradeClient {
     const preview = await assertArtifact(this.dependencies, artifact, "refund", expected);
     const wallet = await this.dependencies.wallet(artifact.mintUrl, artifact.unit);
     const recovered = await this.dependencies.recover(wallet, preview);
-    if (!recovered) this.assertSubmissionTime(artifact);
+    if (!recovered) await this.assertSubmissionTime(artifact);
     const proofs = recovered?.keep ?? await completeHtlcRefund(wallet, preview, refundPrivateKey);
     return this.completedSpend(artifact, proofs);
   }

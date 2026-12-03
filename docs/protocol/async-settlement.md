@@ -17,8 +17,12 @@ interpretation, scalar validity, independent key identities and local participan
 HTLC key bindings. A plan change is accepted only while committing the exact
 reserve acceptance, and must pass the saved timing authorization again.
 
-Lock/claim completion rereads the current wall clock after wallet loading and
-exact-output restoration, immediately before the SDK submission call. A claim's
+Lock/claim completion samples fresh NUT-06 time after wallet loading and
+exact-output restoration, immediately before the SDK submission call. It checks
+the mint interval's upper bound and the non-regressing local clock against the
+chosen cutoff. Refund submission requires the mint interval's lower bound to
+exceed locktime plus 60 seconds, even if the local clock is fast. Missing, stale,
+copied or wrong-origin samples cannot authorize a new submission. A claim's
 chosen cutoff is part of its immutable prepared artifact and commitment. A lost
 response can still restore accepted outputs after the cutoff; it cannot submit
 a new late claim or lock. Refund submission likewise checks current eligibility.

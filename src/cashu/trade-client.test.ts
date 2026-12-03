@@ -12,6 +12,7 @@ import {
 } from "@cashu/cashu-ts";
 import { describe, expect, it, vi } from "vitest";
 import { nonRegressingUnixClock } from "../core/clock.js";
+import { offlineMintClock } from "../../tests/helpers/mint-clock.js";
 import { mintTestProof, mintPublicKeys } from "../../tests/helpers/mint-proofs.js";
 
 import type { WalletPocket } from "../core/wallet.js";
@@ -169,7 +170,8 @@ function harness(hash: string, withUnselected = false) {
     commitment: vi.fn(async (value) =>
       value === "synthetic-encoded-lock" ? "cd".repeat(32) : value
     ),
-    recover: vi.fn(async () => undefined)
+    recover: vi.fn(async () => undefined),
+    sampleMintClock: vi.fn(mint => offlineMintClock(mint, currentTime))
   };
   const setSnapshot = (next: TradeMintSnapshot) => {
     currentSnapshot = next;
@@ -354,6 +356,65 @@ describe("CashuTradeClient durable outgoing locks", () => {
 });
 
 describe("incoming lock validation and settlement", () => {
+  it.each(["claim", "outgoing-lock"] as const)("rejects a fresh %s submission after an offline clock reset using the mint's actual clock", async kind => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const terms = expected(material.hash);
+    const artifact = kind === "claim" ? await h.client.prepareClaim({
+      token: "synthetic-encoded-lock", expected: terms, preimage: material.preimage,
+      settlementPrivateKey: "synthetic-key-handle", now: 1400, claimCutoff: 1480
+    }) : await h.client.prepareOutgoingLock({ pocket: pocket(), expected: terms, now: 1000 });
+    vi.mocked(h.dependencies.sampleMintClock).mockImplementation(mint => offlineMintClock(mint, 1480));
+    const resumed = new CashuTradeClient(h.dependencies, () => 1000);
+    const complete = () => kind === "claim" ? resumed.completeClaim(artifact, "synthetic-key-handle", terms)
+      : resumed.completeOutgoingLock(artifact, terms);
+    await expect(complete()).rejects.toThrow("submission-cutoff-reached");
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+    vi.mocked(h.dependencies.recover).mockResolvedValue(kind === "claim"
+      ? { keep: h.claimed, send: [] } : { keep: h.change, send: h.locked });
+    vi.mocked(h.dependencies.sampleMintClock).mockRejectedValue(new Error("Mint does not report a valid NUT-06 server clock"));
+    await expect(complete()).resolves.toBeDefined();
+    expect(h.dependencies.sampleMintClock).toHaveBeenCalledTimes(1);
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+  });
+
+  it("uses the mint's conservative lower bound for refund eligibility despite a fast local clock", async () => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const terms = expected(material.hash);
+    const artifact = await h.client.prepareRefund({ token: "synthetic-encoded-lock", expected: terms,
+      refundPrivateKey: "synthetic-refund-handle", locktime: 2200, now: 2261, expiryGrace: 60 });
+    h.setTime(3000);
+    vi.mocked(h.dependencies.sampleMintClock).mockImplementation(mint => offlineMintClock(mint, 2260));
+    await expect(h.client.completeRefund(artifact, "synthetic-refund-handle", terms)).rejects.toThrow("refund-cutoff-not-reached");
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+    vi.mocked(h.dependencies.sampleMintClock).mockImplementation(mint => offlineMintClock(mint, 2261));
+    await expect(h.client.completeRefund(artifact, "synthetic-refund-handle", terms)).resolves.toBeDefined();
+    expect(h.wallet.completeSwap).toHaveBeenCalledOnce();
+  });
+
+  it.each(["unsupported", "wrong mint", "copied", "stale"] as const)("retains prepared claims when submission clock evidence is %s", async scenario => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const terms = expected(material.hash);
+    const artifact = await h.client.prepareClaim({ token: "synthetic-encoded-lock", expected: terms,
+      preimage: material.preimage, settlementPrivateKey: "synthetic-key-handle", now: 1400, claimCutoff: 1480 });
+    vi.mocked(h.dependencies.sampleMintClock).mockImplementation(async mint => {
+      if (scenario === "unsupported") throw new Error("Mint does not report a valid NUT-06 server clock");
+      let tick = 0;
+      const sample = await offlineMintClock(scenario === "wrong mint" ? "https://other.invalid" : mint, 1400, () => tick);
+      if (scenario === "stale") tick = 5001;
+      return scenario === "copied" ? { ...sample } : sample;
+    });
+    const saved = JSON.stringify(artifact);
+    await expect(h.client.completeClaim(artifact, "synthetic-key-handle", terms)).rejects.toThrow(/Mint (clock|does not report)/);
+    expect(JSON.stringify(artifact)).toBe(saved);
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+    vi.mocked(h.dependencies.recover).mockResolvedValue({ keep: h.claimed, send: [] });
+    await expect(h.client.completeClaim(artifact, "synthetic-key-handle", terms)).resolves.toBeDefined();
+    expect(h.dependencies.sampleMintClock).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["claim", "outgoing-lock"] as const)("does not reopen the %s submission window after wall-clock rollback", async kind => {
     const material = createHtlcMaterial();
     const h = harness(material.hash);
