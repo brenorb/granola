@@ -24,7 +24,7 @@ TLC checks `FilledNeedsEvidence` over the bounded reachable states. Add `--mutan
 - `src/trade/model.ts` · createSettlementPlan, slotLeg. Cutoff ordering and offer/payment mapping.
 - `src/storage/trade-session.ts` · assertMonotonicUpdate. Persisted phase and observation constraints.
 
-Source sync commit `0fc2d4a5a23837654e23bff16383880efffb7eb1`.
+Source sync commit `b12b9a3d47a868f1f67c427dc446697b0d6a4487`.
 
 One session view, either role and route, two HTLC slots, three normal wire commits, and six ordered clock buckets. A verified spend stands for a mint read with a valid witness. The model abstracts peer progress, polling, cryptography, mint internals, detailed journal priority, and extended transcript compatibility. It checks safety without a fairness or eventual refund guarantee.
 

@@ -11,10 +11,10 @@ The project-local skills live under `.cursor/skills`. Each models a subsystem as
 | [Orders](../../.cursor/skills/verify-granola-orders/SKILL.md) | Order status, publication, signed head selection, authority, refusal replies | A stale snapshot cannot regress the remembered order head | 10,772 |
 | [Cashu](../../.cursor/skills/verify-granola-cashu/SKILL.md) | Operation journal, proof ownership, exact wallet reconciliation, proof notification, funding quote | A swap replay applies the wallet result at most once. Funding credit and proofs commit together. | 97 |
 | [Storage](../../.cursor/skills/verify-granola-storage/SKILL.md) | External action snapshot and merge, announcement progress, admission, database and key readiness | A stale financial result cannot merge | 424 |
-| [Transport](../../.cursor/skills/verify-granola-transport/SKILL.md) | Probe validity, warm socket and AUTH, reconnect, subscription generation, buffer and backfill | A stopped generation cannot install a late subscription | 2,388 |
+| [Transport](../../.cursor/skills/verify-granola-transport/SKILL.md) | Probe validity, warm socket and AUTH, reconnect, subscription generation, buffer and backfill | A stopped generation cannot install a late subscription. Concurrent startup drains before cleanup. | 2,388 + 14 |
 | [Browser](../../.cursor/skills/verify-granola-browser/SKILL.md) | Startup, maker resync, runner and peer wait, retained book, refresh coalescing, pending feedback | A successful dirty refresh schedules another pass | 6,794 |
 
-The seven subsystem models pass TLC. The deliberately broken versions produce counterexamples. Implementation tests catch the corresponding mutations. The application suite returned 463 passing tests and seven skipped tests after the funding fix. TypeScript type-checking and the production build passed.
+The eight models across seven subsystems pass TLC. The deliberately broken versions produce counterexamples. Implementation tests catch the corresponding mutations. The application suite returned 476 passing tests and seven skipped tests at the December 3 review. TypeScript type-checking passed. The funding change's recorded production build also passed.
 
 The original [funding model](https://github.com/brenorb/granola/blob/f5368db/docs/verification/flows/fund-wallet/report.md) found that retrying an issued quote could report success without wallet credit. The [updated funding check](flows/fund-wallet/report.md) passes with saved issuance outputs, mint restore, and an atomic local commit. The regression test drives the Cashu client and Granola API through interruptions before issuance, after issuance, and during the local commit.
 
@@ -23,3 +23,5 @@ npm test -- src/api/granola-api.test.ts -t "credits a saved funding quote once a
 ~~~
 
 The state counts cover finite abstractions of application logic. Separate clocks, exact relay and mint behavior, cryptography, loaded extended wire phases, and low-level DOM and cache transitions have limited or no representation. A passing model establishes its named invariant within its bounds. The skills map the checks to specific implementation functions and include the source regression tests.
+
+[December 3 source reconciliation and verification evidence](2026-12-03-state-machines.md) covers all skills and charts, including the concurrent relay startup model. These artifacts establish bounded invariants with implementation regression evidence.

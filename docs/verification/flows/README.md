@@ -136,6 +136,8 @@ stateDiagram-v2
   s6 --> s7: Save the tokens and mark the quote credited together
 ```
 
+Rechecked against source commit `b12b9a3` on December 3, 2026. All four models pass. The async scheduling changes preserve these user-visible transitions.
+
 ## Regenerate
 
 The charts were generated with the official pstack statechart at Cursor plugins commit `5866df557357d005b3c0c9d3da0d9e739b4bdde3` and TLC 1.7.4. Set `PSTACK_STATECHART` to the absolute path to the skill's `scripts/statechart.ts`. Use Node 24 and set `TLA2TOOLS` and `JAVA` to the checker jar and Java binary. Start from the repository root.

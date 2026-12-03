@@ -4,6 +4,7 @@
 
 - [Protocol specification v0.1](protocol%20spec%20v0.1.md)
 - [Security invariants](protocol/security-invariants.md)
+- [State machine models and user-flow charts](verification/README.md)
 
 ## SDK
 

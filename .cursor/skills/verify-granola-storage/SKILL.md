@@ -21,10 +21,10 @@ TLC checks `NoStaleFinancialMerge` over the bounded reachable states. Add `--mut
 
 - `src/trade/coordinator.ts` · advanceOnce, settlementSnapshot, startAnnouncements. External snapshot and concurrent announcement merge.
 - `src/storage/trade-session.ts` · save, loadStore, createTakerForRequest, createMakerForOrder. Revisions, migration, request binding, and maker occupancy.
-- `src/storage/wallet-repository.ts` · IndexedDbStorageDriver.open, request, resetDatabase. Database readiness, invalidation, and commit.
+- `src/storage/wallet-repository.ts` · IndexedDbStorageDriver.open, transact, request, resetDatabase. Database readiness, invalidation, and commit.
 - `src/storage/encrypted-storage.ts` · encryptionKey. Lazy profile key loading.
 
-Source sync commit `0fc2d4a5a23837654e23bff16383880efffb7eb1`.
+Source sync commit `b12b9a3d47a868f1f67c427dc446697b0d6a4487`.
 
 One profile, one pending external snapshot, a competing financial writer, one announcement update, and at most four journal revisions. A financial version represents the non-announcement data. Exact lock queues, transaction errors, cryptography, and browser scheduling beyond these interleavings are outside the bound.
 
@@ -39,3 +39,5 @@ npm test -- src/trade/coordinator.test.ts -t "fails closed when concurrent state
 ```
 
 Restore the scratch source and rerun the implementation test and unmodified model. Use pstack `/maintain-formal-verification-skill` to resync after later changes.
+
+The atomic funding transaction is checked by the Cashu skill. This model covers session merge compatibility and database readiness. Wallet and reservation snapshot reads can overlap under their existing shared lock before any financial write.

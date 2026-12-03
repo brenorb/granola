@@ -13,20 +13,21 @@ From the repository root, set `TLA2TOOLS` to the absolute path of the [TLC 1.7.4
 
 ```sh
 bash scripts/verification/check-model.sh .cursor/skills/verify-granola-transport/model/Transport.tla
+bash scripts/verification/check-model.sh .cursor/skills/verify-granola-transport/model/SubscriptionStartup.tla
 ```
 
-TLC checks `StoppedGenerationStaysStopped` over the bounded reachable states. Add `--mutant` to require a counterexample for the deliberately broken model. Use pstack `/statechart` to inspect the graph or failing trace.
+TLC checks `StoppedGenerationStaysStopped` and `CleanupDrainsStarts` over the bounded reachable states. Add `--mutant` to require a counterexample for the deliberately broken model. Use pstack `/statechart` to inspect the graph or failing trace.
 
 ## Compare with the implementation
 
 - `src/browser/trade-controller.ts` · startSubscriptionOnce, reconnectSubscription, stop. Listener generation and reconnect.
-- `src/nostr/trade-subscription.ts` · startTradeSubscription. Retained key, deduplication, callbacks, and cleanup.
+- `src/nostr/trade-subscription.ts` · startTradeSubscription. Concurrent relay starts settle before cleanup closes acquired subscriptions and clears the retained AUTH key. Event processing stays serialized.
 - `src/nostr/inbox-relay.ts` · warmConnections, takeConnection, open, queryConnection, subscribe. Spare connections, AUTH, and query completion.
 - `src/nostr/trade-transport.ts` · bufferLiveEvent, read, assertFreshProbeEvidence. Buffer, backfill, and route eligibility.
 
-Source sync commit `0fc2d4a5a23837654e23bff16383880efffb7eb1`.
+Source sync commit `b12b9a3d47a868f1f67c427dc446697b0d6a4487`.
 
-One subscription key, one representative socket, two shutdown generations, two event IDs, and one read. AUTH and relay outcomes are nondeterministic. Exact backoff, credentials, independent warm slots, and multiple relays are outside the bound.
+One subscription key, one representative socket, two shutdown generations, two event IDs, and one read. AUTH and relay outcomes are nondeterministic. The separate startup model explores two relay starts in either completion order, each succeeding or failing, with explicit retained-key and acquired-subscription state. Exact backoff, credentials, warm slots, and more than two concurrent starts are outside the bound.
 
 ## Recheck after changes
 
@@ -39,3 +40,16 @@ npm test -- src/browser/trade-controller.test.ts -t "discards a reconnect that c
 ```
 
 Restore the scratch source and rerun the implementation test and unmodified model. Use pstack `/maintain-formal-verification-skill` to resync after later changes.
+
+For concurrent startup, run the late-connection regression. In a disposable copy,
+replace the startup `Promise.allSettled` with an aggregate that rejects as soon
+as one start fails. The failure case must detect cleanup before the delayed
+AUTH operation and socket have finished.
+
+~~~sh
+npm test -- src/nostr/trade-subscription.test.ts -t "starts relays concurrently and drains a late connection"
+~~~
+
+The startup model's `--mutant` removes the all-starts-settled guard.
+The [December 3 review](../../../docs/verification/2026-12-03-state-machines.md)
+records the source mapping, evidence, and concurrency limits.

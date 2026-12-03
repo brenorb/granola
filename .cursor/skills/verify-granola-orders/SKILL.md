@@ -21,11 +21,11 @@ TLC checks `HeadNeverRegresses` over the bounded reachable states. Add `--mutant
 
 - `src/order/model.ts` · reserveOrder, fillOrder, releaseOrder, cancelOrder, expireOrder, buildOrderBook. Order status and visibility.
 - `src/storage/order-outbox.ts` · ensureStaged, recordProgress, clearAcknowledged, stageReply, acknowledgeReply. Publication and refusal journals.
-- `src/order/service.ts` · rememberProjection, replaceableOrder, loadBook. Public head selection.
+- `src/order/service.ts` · rememberProjection, rememberValidatedProjection, parseProjections, replaceableOrder, loadBook. Public head selection.
 - `src/api/order-api.ts` · publishNextStage. Acknowledgement and terminal key cleanup.
 - `src/browser/trade-runtime.ts` · flushReplies. Refusal retry and expiry.
 
-Source sync commit `0fc2d4a5a23837654e23bff16383880efffb7eb1`.
+Source sync commit `b12b9a3d47a868f1f67c427dc446697b0d6a4487`.
 
 One address, at most five signed snapshots, one publication in flight, one expiry bit, and one refusal record. The model distinguishes local staging, relay acceptance, and local commit. Signatures, amounts, same-revision tie-breaks, cache capacity, and the number of relays are outside the bound.
 
@@ -40,3 +40,5 @@ npm test -- src/order/service.test.ts -t "keeps verified snapshots through relay
 ```
 
 Restore the scratch source and rerun the implementation test and unmodified model. Use pstack `/maintain-formal-verification-skill` to resync after later changes.
+
+Candidate validation runs in batches of at most 32 and retains input order. The model starts with validated snapshots and abstracts that computation. Selection still waits for the whole snapshot.

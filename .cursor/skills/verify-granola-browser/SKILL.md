@@ -25,7 +25,7 @@ TLC checks `DirtyRefreshSchedulesRead` over the bounded reachable states. Add `-
 - `src/main.ts` · runAgentSettlement. Completion or error reported to a browser agent.
 - `src/ui/button-feedback.ts` · withButtonFeedback. Pending action feedback.
 
-Source sync commit `0fc2d4a5a23837654e23bff16383880efffb7eb1`.
+Source sync commit `b12b9a3d47a868f1f67c427dc446697b0d6a4487`.
 
 One page, up to three refresh requests, two representative backoff increments, one runner slot, and two roles. The model folds maker winner selection into the slot and models failure or filled at the runner boundary. DOM notices, expansion and dialog toggles, request UUID values, and exact retry counters are outside the bound.
 
@@ -40,3 +40,5 @@ npm test -- src/browser/refresh.test.ts -t "coalesces bursts and repeats once fo
 ```
 
 Restore the scratch source and rerun the implementation test and unmodified model. Use pstack `/maintain-formal-verification-skill` to resync after later changes.
+
+Funding quote selection now resumes a matching recoverable attempt and reports success from walletCredit. The Cashu model and funding flow cover that behavior outside this refresh model.

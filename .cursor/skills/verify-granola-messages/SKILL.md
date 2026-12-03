@@ -24,7 +24,7 @@ TLC checks `DiscoveredRouteIsSaved` over the bounded reachable states. Add `--mu
 - `src/trade/effects.ts` · stageOutgoing, deliverOutbox, commitOutbox, pollInbox, validateIncoming, commitIncoming, publishInbox. Journal transitions and combined ACK/readback or validation/commit saves.
 - `src/nostr/trade-transport.ts` · discoverInbox. Direct and discovered routes.
 
-Source sync commit `0fc2d4a5a23837654e23bff16383880efffb7eb1`.
+Source sync commit `b12b9a3d47a868f1f67c427dc446697b0d6a4487`.
 
 One local journal, either role, three normal sequence numbers, one recipient route, and one in-flight send. A sequence number stands for the exact staged artifact. A verified input abstracts envelope authentication and transcript validation. The model includes direct and registration-gated scheduling. It leaves loaded extended wire phases and actual relay delivery outside the bound.
 

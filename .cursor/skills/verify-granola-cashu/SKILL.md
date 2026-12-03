@@ -30,7 +30,7 @@ TLC checks `WalletResultAppliedOnce` and `FundingCommitIsAtomic` over the bounde
 - `src/api/granola-api.ts` · claimMint, saveWithWallet. Credit commits once and the saved outputs are removed in the same write.
 - `src/storage/wallet-repository.ts` · saveAlongside, setMany, transact. Both writes share one IndexedDB transaction.
 
-Source sync commit `f918068913456ec9c9732f5596127e91513b11cf`.
+Source sync commit `b12b9a3d47a868f1f67c427dc446697b0d6a4487`.
 
 One operation or funding quote, one proof batch and reservation owner, one notification wait, and up to two wallet writes. Signatures, proof contents, amounts, legacy issued quotes without recovery data, concurrent wallets, and multi-input ownership conflicts are outside the bound. See the [funding chart](../../../docs/verification/flows/fund-wallet/report.md) for the user-facing flow.
 
