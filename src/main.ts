@@ -30,6 +30,7 @@ import { renderMintActions, type QuickMintRequest } from "./ui/mint-actions.js";
 import { renderOrderBook } from "./ui/orderbook.js";
 import { publicationFeedback, renderPendingPublications } from "./ui/order-outbox.js";
 import { renderTrades } from "./ui/trades.js";
+import { confirmTakeOrder } from "./ui/trade-confirmation.js";
 import { endButtonFeedback, withButtonFeedback } from "./ui/button-feedback.js";
 import {
   renderActivityLog,
@@ -285,13 +286,12 @@ function takeOrderFromBook(
   const requestId = takeRequestIds.get(retryKey) ?? crypto.randomUUID();
   takeRequestIds.set(retryKey, requestId);
   const task = async (): Promise<void> => {
+    const approved = confirmTakeOrder(order, fillBaseAmount, TEST_MARKET, message => window.confirm(message));
+    if (!approved) return;
     debugTimeline?.mark("granola:take-order-click");
     const trade = await granola.takeOrder({
       requestId,
-      address: order.address,
-      expectedProjectionId: order.eventId,
-      expectedRevision: order.state.revision,
-      fillBaseAmount
+      ...approved
     });
     tradeTrace(trade);
     report("Order taken; settling automatically");

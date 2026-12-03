@@ -12,6 +12,14 @@ They are acceptance criteria, not claims about the current implementation.
    transcript hash.
 3. **What-you-see-is-what-you-sign.** The wallet never signs terms different
    from the final human/agent-readable confirmation.
+   The browser Take confirmation authorizes the exact integer amounts/price
+   and displayed issuer pair, using those issuers' verified active keysets and
+   additional mint fees. It authorizes a constrained deadline policy: 10-minute
+   taker/20-minute maker locks, 30-minute reservation, 2-minute claim safety,
+   1-minute refund grace and at most 5 minutes of negotiation shift, with
+   30-second clock tolerance. The request binds the displayed signed projection
+   and revision; an updated head requires a fresh confirmation. Direct SDK
+   callers authorize that same policy with their exact take intent.
 4. **Validate before commit.** A participant validates mint, unit, amount,
    lock, signature, and spend state before making its own leg claimable.
 5. **Claim symmetry.** If one party successfully claims, that action gives the
