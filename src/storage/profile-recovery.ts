@@ -75,7 +75,7 @@ async function decodeSnapshot(raw: readonly StorageEntry[]): Promise<StorageEntr
     const namespace = PRIVATE_STORES[key];
     const encrypted = namespace ? await new EncryptedStorageDriver(snapshot, namespace).get(key) : undefined;
     const value = encrypted ?? await snapshot.get(key);
-    if (value !== undefined && value !== null) entries.push([key, value]);
+    if (value !== undefined && value !== null) entries.push([key, JSON.parse(JSON.stringify(value))]);
   }
   assertEntries(entries);
   return entries;

@@ -7,6 +7,15 @@ const value = { bearer: "synthetic-private-migration-marker" };
 const validate = (candidate: unknown) => { if (!candidate || typeof candidate !== "object") throw new Error("corrupt private state"); };
 
 describe("private storage migration", () => {
+  it("verifies the JSON representation of optional undefined fields before deleting plaintext", async () => {
+    const raw = new MemoryStorageDriver();
+    const encrypted = new EncryptedStorageDriver(raw, "migration-test");
+    await raw.set("legacy", { ...value, optional: undefined });
+    const loaded = await loadPrivateValue(encrypted, raw, "legacy", validate);
+    expect(loaded).toEqual(value);
+    expect(await raw.get("legacy")).toBeUndefined();
+  });
+
   it.each(["write", "verify", "cleanup"])("retains recovery data across an interrupted %s", async interruption => {
     const raw = new MemoryStorageDriver();
     const encrypted = new EncryptedStorageDriver(raw, "migration-test");

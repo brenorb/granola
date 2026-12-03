@@ -143,6 +143,7 @@ describe("full profile recovery", () => {
     const raw = new MemoryStorageDriver();
     const state = addProofs(createEmptyWallet(), { mintUrl, unit: "sat",
       proofs: [{ amount: "1", id: keysetId, secret: "offline-legacy-marker", C: "offline-signature" }] });
+    state.pockets[0]!.proofs[0]!.dleq = undefined;
     await raw.set("granola.wallet.v1", state);
     const recovery = new ProfileRecoveryRepository(raw);
     const before = await recovery.createBackup();

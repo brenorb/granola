@@ -16,7 +16,8 @@ export async function loadPrivateValue(
     await encrypted.set(key, plaintext);
     value = await encrypted.get(key);
     validate(value);
-    if (canonicalJson(value) !== canonicalJson(plaintext)) throw new Error("Private storage migration verification failed");
+    const jsonOptions = { omitUndefinedObjectProperties: true };
+    if (canonicalJson(value, jsonOptions) !== canonicalJson(plaintext, jsonOptions)) throw new Error("Private storage migration verification failed");
   }
   validate(value);
   // Also finishes cleanup after a crash between durable ciphertext and deletion.
