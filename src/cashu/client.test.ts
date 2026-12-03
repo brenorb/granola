@@ -300,17 +300,17 @@ describe("Cashu client adapter", () => {
     });
     const client = new CashuClient();
 
-    expect(client.inspectToken("cashuBeuros")).toEqual({
+    expect(client.inspectToken("cashuAe30=")).toEqual({
       mintUrl: "https://mint.test",
       unit: "eur",
       amount: "250",
       memo: "test euros"
     });
     const savePrepared = vi.fn(async () => undefined);
-    const batch = await client.receiveToken("cashuBeuros", { savePrepared });
+    const batch = await client.receiveToken("cashuAe30=", { savePrepared });
 
     expect(batch.unit).toBe("eur");
-    expect(mocks.wallet.prepareSwapToReceive).toHaveBeenCalledWith("cashuBeuros", {
+    expect(mocks.wallet.prepareSwapToReceive).toHaveBeenCalledWith("cashuAe30=", {
       requireDleq: true
     });
     expect(savePrepared).toHaveBeenCalledOnce();

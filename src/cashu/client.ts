@@ -1,4 +1,6 @@
-import { POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
+import { POSITIVE_INTEGER_TEXT, ResourceLimitError } from "../core/resource-limits.js";
+import { assertTokenDecodeBudget } from "./token-budget.js";
+import { preparedTokenSummary } from "./import-inputs.js";
 import { MintClockSampler, type MintClockSample } from "./mint-clock.js";
 import {
   Amount,
@@ -375,8 +377,10 @@ export class CashuClient {
       : wallet.completeMint(preview);
   }
 
-  inspectToken(token: string): TokenSummary {
+  inspectToken(token: string, creditedReceipt = false): TokenSummary {
+    if (!creditedReceipt) assertTokenDecodeBudget(token);
     const metadata = getTokenMetadata(token.trim());
+    if (!creditedReceipt && !POSITIVE_INTEGER_TEXT.test(metadata.amount.toString())) throw new ResourceLimitError();
     return {
       mintUrl: normalizeMintUrl(metadata.mint),
       unit: metadata.unit.toLowerCase(),
@@ -398,7 +402,7 @@ export class CashuClient {
   }
 
   async receiveToken(token: string, checkpoint: TokenReceiveCheckpoint): Promise<WalletPocket> {
-    const summary = this.inspectToken(token);
+    const summary = checkpoint.prepared ? preparedTokenSummary(checkpoint.prepared) : this.inspectToken(token);
     const wallet = await this.wallet(summary.mintUrl, summary.unit);
     const tokenHash = await tokenFingerprint(token);
     let prepared = checkpoint.prepared;

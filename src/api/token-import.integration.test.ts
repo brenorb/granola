@@ -1,6 +1,8 @@
 import { Amount, OutputData, getEncodedToken, type SwapPreview, type Proof } from "@cashu/cashu-ts";
 import { describe, expect, it, vi } from "vitest";
-import { CashuClient, type TokenSummary } from "../cashu/client.js";
+import { CashuClient, tokenFingerprint, type TokenSummary } from "../cashu/client.js";
+import { TOKEN_DECODE_LIMIT } from "../cashu/token-budget.js";
+import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
 import { addProofs, replaceProofs } from "../core/wallet.js";
 import { TokenImportRepository } from "../storage/token-import-repository.js";
 import { MemoryStorageDriver, WalletRepository } from "../storage/wallet-repository.js";
@@ -83,13 +85,35 @@ function setup(interruption?: Interruption) {
       })
     }
   };
+  const inspectToken = vi.fn(() => summary);
   const api = (storage = driver) => new GranolaApi(new WalletRepository(storage), new QuoteRepository(storage),
-    Object.assign(new CashuClient(), { wallet: async () => wallet, inspectToken: () => summary,
+    Object.assign(new CashuClient(), { wallet: async () => wallet, inspectToken,
       inspectTokenInputs: () => ({ mintUrl, unit: "sat", proofs: [{ ...inputProof, amount: "500" }] }) }));
-  return { driver, wallet, api, savedOutputs, didInterrupt: () => interrupted, setBadRestore: (value: typeof badRestore) => { badRestore = value; } };
+  return { driver, wallet, api, inspectToken, savedOutputs, didInterrupt: () => interrupted, setBadRestore: (value: typeof badRestore) => { badRestore = value; } };
 }
 
 describe("durable token imports", () => {
+  it("recovers a legacy import larger than new admission limits from its exact checkpoint without decoding", async () => {
+    const h = setup("after mint");
+    await expect(h.api().receiveToken(token)).rejects.toBeInstanceOf(PublicOperationError);
+    const record = (await new TokenImportRepository(h.driver).pending())[0]!;
+    const oldToken = "cashuA" + "x".repeat(TOKEN_DECODE_LIMIT);
+    const id = await tokenFingerprint(oldToken);
+    await new EncryptedStorageDriver(h.driver, "granola-token-imports").set("granola.token-imports.v1", [{
+      ...record, id, token: oldToken, prepared: { ...record.prepared, tokenHash: id }
+    }]);
+    h.inspectToken.mockClear();
+    h.inspectToken.mockImplementation(() => { throw new Error("Legacy token must not be decoded again"); });
+    const backup = await h.api().createRecoveryBackup();
+    const target = new MemoryStorageDriver();
+    await h.api(target).restoreRecoveryBackup(backup, "RESTORE GRANOLA RECOVERY BACKUP");
+    await h.api(target).recoverTokenImports();
+    expect((await h.api(target).getState()).wallet.balances[0]?.amount).toBe("500");
+    expect(h.inspectToken).not.toHaveBeenCalled();
+    expect(h.wallet.completeSwap).toHaveBeenCalledOnce();
+    expect(h.wallet.prepareSwapToReceive).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])("repairs legacy credited self-import inputs without calling the mint (outputs spent: %s)", async spent => {
     const h = setup();
     const preview = await h.wallet.prepareSwapToReceive();

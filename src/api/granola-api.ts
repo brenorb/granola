@@ -7,7 +7,9 @@ import type {
   TokenSummary
 } from "../cashu/client.js";
 import { tokenFingerprint, type TokenReceiveCheckpoint } from "../cashu/client.js";
-import { tokenImportInputs } from "../cashu/import-inputs.js";
+import { preparedTokenSummary, tokenImportInputs } from "../cashu/import-inputs.js";
+import { boundedTextBytes } from "../core/resource-limits.js";
+import { TOKEN_DECODE_LIMIT } from "../cashu/token-budget.js";
 import { TokenImportRepository } from "../storage/token-import-repository.js";
 import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
 import { loadPrivateValue } from "../storage/private-migration.js";
@@ -75,7 +77,7 @@ export interface CashuPort {
     quote: CashuQuote;
     batch?: WalletPocket;
   }>;
-  inspectToken(token: string): TokenSummary;
+  inspectToken(token: string, creditedReceipt?: boolean): TokenSummary;
   inspectTokenInputs(token: string, candidates: readonly StoredProof[]): WalletPocket;
   receiveToken(token: string, checkpoint: TokenReceiveCheckpoint): Promise<WalletPocket>;
   encodeToken(pocket: WalletPocket, memo?: string): string;
@@ -271,11 +273,18 @@ export class GranolaApi {
   }
 
   private async receiveTokenUnlocked(token: string): Promise<GranolaState> {
-    const summary = this.cashu.inspectToken(token);
-    allowedTestMint(summary.mintUrl);
     return this.imports.runExclusive(async () => {
-      const id = await tokenFingerprint(token);
-      const stored = await this.imports.get(id);
+      // Hash work has a finite public ceiling. An exact older checkpoint remains
+      // recoverable even if it predates current admission limits.
+      const legacy = token.length > 64 * 1024 * 1024
+        ? (await this.imports.pending()).find(record => record.token === token) : undefined;
+      if (!legacy) boundedTextBytes(token, 64 * 1024 * 1024);
+      const id = legacy?.id ?? await tokenFingerprint(token);
+      const stored = legacy ?? await this.imports.get(id);
+      if (!stored) boundedTextBytes(token, TOKEN_DECODE_LIMIT);
+      const summary = stored?.status === "prepared" ? preparedTokenSummary(stored.prepared)
+        : this.cashu.inspectToken(token, stored?.status === "credited");
+      allowedTestMint(summary.mintUrl);
       if (stored?.status === "credited") {
         const current = await this.wallets.load();
         const candidates = current.pockets.filter(pocket => pocket.mintUrl === summary.mintUrl && pocket.unit === summary.unit)

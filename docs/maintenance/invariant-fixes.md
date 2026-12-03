@@ -91,6 +91,17 @@ largest observed signed expiry for each address. Regressions cover both query
 paths, pre-verification rejection, full-cache cancellations, stale relay responses,
 expiry reclamation and clock rollback.
 
+New token decoding has a 1 MiB raw-text ceiling, JSON literal/depth/structure
+limits, and an iterative CBOR framing check before the SDK's recursive decoder.
+Declared container/string sizes, depth, truncated/trailing frames and node work
+are bounded without rounding financial integers. Hash-based lookup has a 64 MiB
+public ceiling; exact previously persisted larger checkpoints remain eligible.
+Prepared import recovery reads its authenticated private input manifest instead
+of decoding the original token under new admission limits. Legacy credited
+receipts may still authorize their offline stale-input repair. Regressions cover
+JSON/CBOR bounds, supported URI forms, exact large integers, zero mint/checkpoint
+work on refusal, and full-backup restoration of an older oversized checkpoint.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,
