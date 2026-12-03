@@ -119,6 +119,17 @@ checkpoint callback and mint submission. Existing quote updates and exact-output
 recovery remain writable, including legacy larger records. Tests cover pre-network
 refusal, both insertion paths, oversized new preparation and recovery at capacity.
 
+Order-key creation stops at 128 retained authorities before generating another
+key; existing signing/retry/explicit retirement and larger legacy stores still
+work. Public projection outboxes admit at most 128 retained orders and charge
+128 KiB per uncommitted entry against an 8 MiB budget. New signed entries fit in
+128 KiB, while existing exact artifacts, acknowledgements and successor updates
+remain writable. The repository owns a storage mutation lock in addition to its
+caller lock, so competing direct admissions cannot overrun the last slot. New
+reply wrappers and compatibility serialization have pre-validation work gates.
+Tests cover both outbox quotas, direct admission races, acknowledgements releasing
+reserved capacity, oversized refusal and existing/legacy order-key access.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,

@@ -10,10 +10,12 @@ import type { StorageDriver } from "../storage/wallet-repository.js";
 import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
 import { loadPrivateValue } from "../storage/private-migration.js";
 import { withStorageLock } from "../storage/mutation-lock.js";
+import { RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes } from "../core/resource-limits.js";
 
 const ORDER_KEYS_KEY = "granola.nostr.order-keys.v1";
 const HEX_SECRET = /^[0-9a-f]{64}$/;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const ORDER_KEY_RETENTION = 128;
 
 interface StoredOrderKeys {
   version: 1;
@@ -79,6 +81,9 @@ export class MakerIdentity {
     return this.withStoredKeys(async (stored) => {
       const existing = stored.keys[orderId];
       if (existing !== undefined) return hexToBytes(existing);
+
+      if (Object.keys(stored.keys).length >= ORDER_KEY_RETENTION) throw new ResourceLimitError();
+      boundedJsonBytes(stored, RESOURCE_LIMITS.privateStoreBytes);
 
       const secretKey = this.generate();
       const next: StoredOrderKeys = {

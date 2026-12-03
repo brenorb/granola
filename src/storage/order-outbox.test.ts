@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createProjectionTemplate, type NostrEvent } from "../order/events.js";
 import { createOrderState } from "../order/model.js";
@@ -6,8 +6,10 @@ import type { StagedOrderPublication } from "../order/service.js";
 import {
   OrderOutboxConflictError,
   OrderOutboxRepository,
+  ORDER_OUTBOX_RETENTION,
   canonicalOrderPublicationCompatibility,
-  type OrderPublicationIntent
+  type OrderPublicationIntent,
+  type OrderOutboxEntry
 } from "./order-outbox.js";
 import type { StorageDriver } from "./wallet-repository.js";
 
@@ -83,6 +85,71 @@ function intent(): OrderPublicationIntent {
 }
 
 describe("OrderOutboxRepository", () => {
+  async function retained(index: number, status: "staged" | "committed" = "committed"): Promise<OrderOutboxEntry> {
+    const orderId = `${index.toString(16).padStart(8, "0")}-1111-4111-8111-111111111111`;
+    const order = { ...state(), order_id: orderId };
+    const projection = { ...await createProjectionTemplate(order, MAKER),
+      id: index.toString(16).padStart(64, "0"), pubkey: MAKER, sig: "c".repeat(128) };
+    return { schema: "granola/order-outbox/v3", status,
+      intent: { ...intent(), orderId, state: order, address: `30078:${MAKER}:granola:order:v1:${orderId}` },
+      publication: { schema: "granola/order-publication/v1", state: order, projection,
+        receipts: status === "staged" ? [] : [{ relay: "wss://one.example", ok: true, message: "stored" }] } };
+  }
+
+  it.each(["records", "bytes"] as const)("refuses new orders at the %s limit while exact retries and acknowledgements still finish", async limit => {
+    const driver = new MemoryDriver();
+    const count = limit === "records" ? ORDER_OUTBOX_RETENTION.records
+      : Math.floor((ORDER_OUTBOX_RETENTION.bytes - 2048) / ORDER_OUTBOX_RETENTION.recordBytes);
+    const entries = await Promise.all(Array.from({ length: count }, (_, index) => retained(index + 1,
+      limit === "records" ? "committed" : "staged")));
+    await driver.set("granola.order-outbox.v3", entries);
+    const repository = new OrderOutboxRepository(driver, undefined, () => true);
+    const stage = vi.fn(publication);
+    await expect(repository.ensureStaged(intent(), stage)).rejects.toThrow("Resource limit");
+    expect(stage).not.toHaveBeenCalled();
+    expect((await repository.ensureStaged(entries[0]!.intent, stage)).publication.projection.id).toBe(entries[0]!.publication.projection.id);
+    expect(stage).not.toHaveBeenCalled();
+    await repository.recordProgress({ ...entries[0]!, status: "acknowledged",
+      publication: { ...entries[0]!.publication, receipts: [{ relay: "wss://two.example", ok: true, message: "stored" }] } });
+    await repository.clearAcknowledged(entries[0]!.intent.orderId);
+    expect((await repository.list())).toHaveLength(count);
+    if (limit === "bytes") await repository.ensureStaged(intent(), stage);
+    expect((await repository.load(entries[0]!.intent.orderId))?.status).toBe("committed");
+  });
+
+  it("serializes competing direct admissions across repositories at the last retained slot", async () => {
+    const driver = new MemoryDriver();
+    await driver.set("granola.order-outbox.v3", await Promise.all(Array.from({ length: ORDER_OUTBOX_RETENTION.records - 1 },
+      (_, index) => retained(index + 1))));
+    const second = await retained(10000);
+    let stages = 0;
+    const results = await Promise.allSettled([
+      new OrderOutboxRepository(driver, undefined, () => true).ensureStaged(intent(), async () => { stages++; return publication(); }),
+      new OrderOutboxRepository(driver, undefined, () => true).ensureStaged(second.intent, async () => {
+        stages++; return { ...second.publication, receipts: [] };
+      })
+    ]);
+    expect(results.map(result => result.status)).toEqual(["fulfilled", "rejected"]);
+    expect(stages).toBe(1);
+    expect(await new OrderOutboxRepository(driver, undefined, () => true).list()).toHaveLength(ORDER_OUTBOX_RETENTION.records);
+  });
+
+  it("rejects oversized new publication state without persisting a partial entry", async () => {
+    const driver = new MemoryDriver();
+    const repository = new OrderOutboxRepository(driver, undefined, () => true);
+    await expect(repository.ensureStaged(intent(), async () => ({ ...await publication(),
+      projection: { ...(await publication()).projection, content: "x".repeat(ORDER_OUTBOX_RETENTION.recordBytes + 1) }
+    }))).rejects.toThrow("Resource limit");
+    expect(await repository.list()).toHaveLength(0);
+  });
+
+  it("bounds direct compatibility serialization before recursive canonicalization", () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    expect(() => canonicalOrderPublicationCompatibility(cycle)).toThrow("Resource limit");
+    expect(() => canonicalOrderPublicationCompatibility({ value: "x".repeat(65537) })).toThrow("Resource limit");
+  });
+
   it("persists the exact signed projection before returning it to the publisher", async () => {
     const driver = new MemoryDriver();
     const repository = new OrderOutboxRepository(driver, undefined, () => true);

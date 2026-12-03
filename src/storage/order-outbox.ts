@@ -1,4 +1,6 @@
-import { CANONICAL_INTEGER_TEXT } from "../core/resource-limits.js";
+import { CANONICAL_INTEGER_TEXT, RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes } from "../core/resource-limits.js";
+import { withStorageLock } from "./mutation-lock.js";
+import { eventBytes } from "../nostr/event-budget.js";
 import { normalizeInboxListRelays } from "../nostr/inbox.js";
 import type { NostrEvent } from "../order/events.js";
 import { verifyEvent } from "nostr-tools/pure";
@@ -18,6 +20,18 @@ import type { StorageDriver } from "./wallet-repository.js";
 const OUTBOX_KEY = "granola.order-outbox.v3";
 const HEX_32 = /^[0-9a-f]{64}$/;
 const HEX_64 = /^[0-9a-f]{128}$/;
+export const ORDER_OUTBOX_RETENTION = Object.freeze({ records: 128,
+  bytes: RESOURCE_LIMITS.privateStoreBytes, recordBytes: RESOURCE_LIMITS.cashuPreparationBytes });
+
+function assertNewOrderAdmission(entries: OrderOutboxEntry[]): void {
+  if (entries.length >= ORDER_OUTBOX_RETENTION.records) throw new ResourceLimitError();
+  let charged = ORDER_OUTBOX_RETENTION.recordBytes + 2048;
+  for (const entry of entries) {
+    const size = boundedJsonBytes(entry, ORDER_OUTBOX_RETENTION.bytes);
+    charged += entry.status === "committed" ? size : Math.max(size, ORDER_OUTBOX_RETENTION.recordBytes);
+    if (charged > ORDER_OUTBOX_RETENTION.bytes) throw new ResourceLimitError();
+  }
+}
 
 export type OrderPublicationOperation = "create" | SuccessorOperation;
 export type OrderPublicationStatus = "staged" | "acknowledged" | "committed";
@@ -54,6 +68,7 @@ function same(left: unknown, right: unknown): boolean {
 }
 
 export function canonicalOrderPublicationCompatibility(value: unknown): string {
+  boundedJsonBytes(value, ORDER_OUTBOX_RETENTION.recordBytes);
   return canonicalJson(value, { omitUndefinedObjectProperties: true });
 }
 
@@ -306,6 +321,10 @@ export class OrderOutboxRepository implements OrderOutboxPort {
       (event) => verifyEvent(event)
   ) {}
 
+  private mutate<T>(action: () => Promise<T>): Promise<T> {
+    return this.runExclusive(() => withStorageLock(this.driver, "order-outbox", action));
+  }
+
   async listReplies(): Promise<PendingOrderReply[]> {
     const value = await this.driver.get(REPLIES_KEY) ?? [];
     if (!Array.isArray(value) || value.length > 100) throw new Error("Pending order responses are corrupt");
@@ -314,12 +333,13 @@ export class OrderOutboxRepository implements OrderOutboxPort {
   }
 
   async stageReply(proposalRumorId: string, now: number, create: () => Promise<PendingOrderReply>): Promise<void> {
-    await this.runExclusive(async () => {
+    await this.mutate(async () => {
       const replies = (await this.listReplies()).filter(reply => reply.expiresAt > now);
       if (replies.some(reply => reply.proposalRumorId === proposalRumorId)) return;
       // ponytail: bounded short-lived rejection outbox; backpressure at 100 pending attempts.
       if (replies.length >= 100) throw new Error("Order response outbox is full");
       const reply = await create();
+      eventBytes(reply.wrapper);
       assertReply(reply);
       if (reply.proposalRumorId !== proposalRumorId || reply.delivered || reply.expiresAt <= now) {
         throw new Error("Order response does not match the pending proposal");
@@ -329,7 +349,7 @@ export class OrderOutboxRepository implements OrderOutboxPort {
   }
 
   async acknowledgeReply(proposalRumorId: string, wrapperId: string): Promise<void> {
-    await this.runExclusive(async () => {
+    await this.mutate(async () => {
       const replies = await this.listReplies();
       const reply = replies.find(value => value.proposalRumorId === proposalRumorId);
       if (!reply || reply.wrapper.id !== wrapperId) throw new Error("Order response artifact changed");
@@ -363,7 +383,7 @@ export class OrderOutboxRepository implements OrderOutboxPort {
     stage: () => Promise<StagedOrderPublication>
   ): Promise<OrderOutboxEntry> {
     assertIntent(intent);
-    return this.runExclusive(async () => {
+    return this.mutate(async () => {
       const entries = await this.read();
       const existing = entries.find((entry) => entry.intent.orderId === intent.orderId);
       if (existing) {
@@ -376,12 +396,17 @@ export class OrderOutboxRepository implements OrderOutboxPort {
           intent.createdAt > existing.publication.projection.created_at;
         if (existing.status !== "committed" && !supersedesReserve) throw new OrderOutboxConflictError();
       }
+      if (!existing) {
+        assertNewOrderAdmission(entries);
+        boundedJsonBytes(intent, ORDER_OUTBOX_RETENTION.recordBytes);
+      }
       const entry: OrderOutboxEntry = {
         schema: "granola/order-outbox/v3",
         status: "staged",
         intent: structuredClone(intent),
         publication: await stage()
       };
+      if (!existing) boundedJsonBytes(entry, ORDER_OUTBOX_RETENTION.recordBytes);
       assertEntry(entry, this.verify);
       const index = entries.findIndex((item) => item.intent.orderId === intent.orderId);
       if (index < 0) entries.push(entry);
@@ -393,7 +418,7 @@ export class OrderOutboxRepository implements OrderOutboxPort {
 
   async recordProgress(entry: OrderOutboxEntry): Promise<OrderOutboxEntry> {
     assertEntry(entry, this.verify);
-    return this.runExclusive(async () => {
+    return this.mutate(async () => {
       const entries = await this.read();
       const index = entries.findIndex((item) => item.intent.orderId === entry.intent.orderId);
       if (index < 0) {
@@ -419,7 +444,7 @@ export class OrderOutboxRepository implements OrderOutboxPort {
   }
 
   async clearAcknowledged(orderId: string): Promise<OrderOutboxEntry> {
-    return this.runExclusive(async () => {
+    return this.mutate(async () => {
       const entries = await this.read();
       const index = entries.findIndex((entry) => entry.intent.orderId === orderId);
       if (index < 0) throw new Error("No acknowledged order projection exists");
@@ -436,7 +461,7 @@ export class OrderOutboxRepository implements OrderOutboxPort {
   }
 
   async pruneCommitted(orderId: string): Promise<void> {
-    await this.runExclusive(async () => {
+    await this.mutate(async () => {
       const entries = await this.read();
       const existing = entries.find((entry) => entry.intent.orderId === orderId);
       if (!existing) return;
