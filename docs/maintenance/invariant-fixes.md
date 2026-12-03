@@ -23,8 +23,8 @@ evidence; a passing suite alone does not close an item.
 | I15 | Fixed | Financial terms, side, authority and local keys are immutable; only authenticated acceptance may update the bounded plan. Load checks arithmetic, independent identities and local participant/HTLC key bindings. Seven mutation cases plus restored-key mismatch regressions; happy-path integration covers valid negotiation. |
 | I16 | Fixed | Filled snapshots require both matching mint spends, settled choreography and reconciled journals. Save/load and public-view regressions reject an announced but unevidenced fill; evidenced recovery completion still persists. |
 | I17 | Fixed | Wallet proofs, mint issuance quotes/preparation, reservation secrets and maker order keys now use AES-GCM like trade/import journals. Reads migrate under store locks, verify durable decrypt/readback in JSON's representation (including optional undefined fields), then delete legacy plaintext; interrupted cleanup resumes. Wallet/receipt atomic commits still use one raw transaction. Store-specific and interrupted-migration regressions. |
-| I18 | Fixed | Exhaustive typed method maps protect all wallet/order/trade SDK and browser facade exits. Errors are rebuilt from exact approved static text, with unknown strings, causes, extra fields and original stacks dropped. Controller callbacks and DOM/activity errors use the same policy; publication receipts omit remote detail. Sentinel regressions cover sync/async SDK errors, nested request data, receipts and maker callbacks; recovery-pending codes still retry. |
-| I19 | Open | Private/public query results and live callbacks have count/byte ceilings; overflowing queries fail rather than presenting truncated snapshots. Shared WebSocket byte/frame/socket and JSON-work budgets run before SDK parsing on relay and mint connections, and handshake timeouts release stalled slots. A real pinned-SDK/in-memory-socket regression receives a successful NUT-17 notification and unsubscribes; configured HTTPS/WSS origins remain paired in the CSP (no new transport/origin). Direct public subscriptions verify before deduplication; live IDs are bounded. HTTP admission is capped at 16 without queueing financial submissions; streams have byte/chunk caps and cancellation, and numeric literals/depth are checked before JSONInt parsing. Request/response structures are bounded and exact integers preserved. NIP-11 documents have a 32-entry/60-second cache. Domain work and durable-state retention budgets remain in progress. |
+| I18 | Fixed | Exhaustive typed method maps protect all wallet/order/trade SDK and browser facade exits. Errors are rebuilt from exact approved static text, with unknown strings, causes, extra fields and original stacks dropped. Controller callbacks and DOM/activity errors use the same policy; publication receipts omit remote detail. Public trade views select nested fields explicitly, including legacy extension-bearing state. Sentinel regressions cover SDK errors, nested data, receipts and maker callbacks; recovery-pending codes still retry. |
+| I19 | Fixed | Count/byte/work gates precede relay buffering, custom-port cloning, JSONInt/CBOR decoding and signature work. HTTP admission/deadlines and shared WebSocket frame/window/socket budgets prevent queued financial submissions and stalled-slot leaks. New trade/import/quote/order admission and preparation have count/byte budgets, with exact retries and existing recovery retained. Transcript and observation growth, live heads/IDs/queues and metadata/probe caches are bounded. Overflow fails explicitly or requests authenticated backfill; financial journals and current cancellation heads are never silently evicted. The sections below record ceilings and legacy exceptions. The pinned-SDK socket test receives a NUT-17 notification; HTTPS/WSS CSP origins stay paired, with no new transport/origin. |
 | I20 | Fixed | Order construction/signed ingress reject Unix timestamps outside JavaScript's date range; book filtering and per-row rendering isolate corrupt cached rows. Domain and mixed-row UI regressions. |
 | I21 | Fixed | Trade API and both session factories admit a current partially-filled projection with positive unreserved remainder. Strict revision, amount, partial execution, minimum and dust guards remain; paired maker/taker regressions exercise a subsequent fill. |
 | I22 | Fixed | Protocol v1 explicitly admits SAT/USD only at order, market-ID, API, session factory, wire terms and storage boundaries. Unsupported base/quote scales reject before satoshi arithmetic; domain, API and wire regressions. Generic wallet imports remain independent of trade support. |
@@ -158,6 +158,41 @@ Unknown fields in legacy private roots/terms/plans remain recoverable without
 escaping through the public view. The active regression covers encrypted migration
 and direct projection of tainted nested metadata while preserving public IDs and
 financial amounts.
+
+## Final verification — 2026-12-03
+
+All 28 original audit rows were checked against their guards and active regression
+coverage. The review included the coupled wallet/import/reservation paths, restored
+financial obligations, legacy retention exceptions, and the seven originally
+skipped storage tests. Four of those tests are now active: monotonic CAS/terminal
+evidence, maker publication authority, same-relay fresh inbox quorum, and private
+extension-field projection. The last two exposed additional fixes above.
+
+Final validation: **798 passed, 3 skipped across 72 test files**; production build,
+TypeScript checking and `git diff --check` passed. Vite still reports its existing
+large-bundle advisory. This remediation used offline mint/relay fixtures and a
+pinned-SDK socket integration; it did not publish events or perform a new live
+funded swap. Prior live evidence remains in the performance reports and is not
+represented as fresh verification of remote services.
+
+The three retained historical skips in
+[trade-session.test.ts](../../src/storage/trade-session.test.ts) are not closure
+evidence or new runtime requirements:
+
+| Historical proposal | Current boundary and coverage |
+| --- | --- |
+| Recompute every archived transcript/pending digest and replay choreography at load. | Live NIP-17 ingress verifies signatures, rumor hashes, predecessor hashes, recipients and choreography before committing; storage pins exact retry artifacts and transcript heads. Legacy snapshots can contain opaque accepted tuples. Full cryptographic replay of every retained legacy snapshot is not claimed. See [message validation tests](../../src/trade/messages.test.ts) and [atomic choreography tests](../../src/trade/atomic-messages.test.ts). |
+| Require a particular archived acknowledgement tuple, every peer-key binding and every operation timestamp lower bound. | The old negative fixture assigns its settlement hash to the value it already contains, so that case is not a mutation. Active tests cover immutable terms/plans, local private/public key separation, matching mint evidence, and fresh execution-time lock/claim/refund cutoffs. See [storage regressions](../../src/storage/trade-session.test.ts) and [Cashu execution tests](../../src/cashu/trade-client.test.ts). The old combined test is not treated as a specification for the current three-message protocol. |
+| Reopen archived proposal/abort seals and prove their complete transcript provenance during storage load. | Current received messages authenticate type, session, recipient, author, sequence and predecessor before persistence; storage verifies retained seal signatures/counterparty identity and protects revision transitions. Full semantic re-decryption/replay of arbitrary edited private archives is not claimed. See [message tests](../../src/trade/messages.test.ts) and [effect tests](../../src/trade/effects.test.ts). |
+
+Recovery archives have integrity fingerprints, not an independent authenticity
+signature: the operator must trust their source, and their holder already controls
+the contained bearer material and keys. Storage survival, honest and reachable
+mints, secure entropy, trusted same-origin code/custom ports, relay disclosure,
+and an online recovery actor remain environmental assumptions. Admission budgets
+do not discard older financial material or guarantee that a previously oversized
+profile fits a new ceiling. Retiring retained private state uses the existing
+full-profile backup/reset workflow.
 
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
