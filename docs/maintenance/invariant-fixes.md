@@ -136,6 +136,14 @@ window and otherwise refuses another route. An offline authenticated-probe
 regression covers constructor admission, refresh, refusal and an expired-slot
 replacement that successfully publishes through the newly verified route.
 
+New trade Cashu artifacts fit within 128 KiB both before commitment hashing and
+after the commitment is added. Funding pockets pass count/byte/decimal work gates
+before SDK decoding or mint acquisition. These limits apply during preparation,
+before a journal is submitted; completion/restore reads existing exact artifacts
+without imposing the new admission ceiling. Regressions reject oversized selected
+input journals before commitment/submission and complete a larger legacy artifact
+with untouched-wallet data through both normal and restored reconciliation.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,

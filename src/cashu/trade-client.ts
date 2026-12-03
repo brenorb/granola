@@ -1,4 +1,5 @@
 import { nonRegressingUnixClock, type NonRegressingUnixClock } from "../core/clock.js";
+import { POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS, boundedJsonBytes } from "../core/resource-limits.js";
 import { mintClockBounds, type MintClockSample } from "./mint-clock.js";
 import {
   Amount,
@@ -124,7 +125,9 @@ function assertTrade(condition: unknown, code: string): asserts condition {
 }
 
 function toProofs(pocket: WalletPocket): Proof[] {
+  boundedJsonBytes(pocket, RESOURCE_LIMITS.privateStoreBytes);
   assertTrade(pocket.proofs.length > 0, "empty-pocket");
+  assertTrade(pocket.proofs.every(proof => POSITIVE_INTEGER_TEXT.test(proof.amount)), "stored-proof-amount");
   try {
     return deserializeProofs(pocket.proofs.map((proof) => JSON.stringify(proof)));
   } catch {
@@ -382,7 +385,9 @@ export class CashuTradeClient {
       expected: input.expected,
       operationCommitment: ""
     } satisfies PreparedTradeOperation;
+    boundedJsonBytes(artifact, RESOURCE_LIMITS.cashuPreparationBytes);
     artifact.operationCommitment = await operationCommitment(this.dependencies, artifact);
+    boundedJsonBytes(artifact, RESOURCE_LIMITS.cashuPreparationBytes);
     projectedLockToken(artifact);
     return artifact;
   }
@@ -561,7 +566,9 @@ export class CashuTradeClient {
       operationCommitment: "",
       ...(submissionCutoff === undefined ? {} : { submissionCutoff })
     } satisfies PreparedTradeOperation;
+    boundedJsonBytes(artifact, RESOURCE_LIMITS.cashuPreparationBytes);
     artifact.operationCommitment = await operationCommitment(this.dependencies, artifact);
+    boundedJsonBytes(artifact, RESOURCE_LIMITS.cashuPreparationBytes);
     return artifact;
   }
 

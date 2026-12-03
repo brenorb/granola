@@ -250,6 +250,7 @@ export class CashuClient {
   async inspectTradeSpendability(
     pocket: WalletPocket
   ): Promise<TradeSpendability> {
+    boundedJsonBytes(pocket, RESOURCE_LIMITS.privateStoreBytes);
     const mintUrl = normalizeMintUrl(pocket.mintUrl);
     const unit = pocket.unit.trim().toLowerCase();
     if (!/^[a-z][a-z0-9_-]{0,15}$/.test(unit) || pocket.proofs.length === 0) {

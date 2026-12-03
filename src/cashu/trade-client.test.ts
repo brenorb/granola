@@ -13,6 +13,7 @@ import {
 } from "@cashu/cashu-ts";
 import { describe, expect, it, vi } from "vitest";
 import { nonRegressingUnixClock } from "../core/clock.js";
+import { RESOURCE_LIMITS } from "../core/resource-limits.js";
 import { offlineMintClock } from "../../tests/helpers/mint-clock.js";
 import { mintTestProof, mintPublicKeys } from "../../tests/helpers/mint-proofs.js";
 
@@ -207,6 +208,31 @@ function pocket(): WalletPocket {
 }
 
 describe("CashuTradeClient durable outgoing locks", () => {
+  it("refuses a new oversized selected-input journal before commitment or mint submission", async () => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const funding = pocket();
+    funding.proofs = Array.from({ length: 3 }, (_, index) => ({ ...funding.proofs[0]!,
+      amount: index === 2 ? "4" : "5", secret: "x".repeat(60000) + index }));
+    await expect(h.client.prepareOutgoingLock({ pocket: funding, expected: expected(material.hash), now: 1000 }))
+      .rejects.toThrow("Resource limit");
+    expect(h.dependencies.commitment).not.toHaveBeenCalled();
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+  });
+
+  it("bounds direct funding inputs before SDK decoding and wallet acquisition", async () => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const funding = pocket();
+    funding.proofs[0]!.amount = "9".repeat(33);
+    await expect(h.client.prepareOutgoingLock({ pocket: funding, expected: expected(material.hash), now: 1000 }))
+      .rejects.toThrow("stored-proof-amount");
+    expect(h.dependencies.wallet).not.toHaveBeenCalled();
+    funding.proofs[0]!.secret = "x".repeat(65537);
+    await expect(h.client.prepareOutgoingLock({ pocket: funding, expected: expected(material.hash), now: 1000 }))
+      .rejects.toThrow("Resource limit");
+    expect(h.dependencies.wallet).not.toHaveBeenCalled();
+  });
   it("rechecks spent funding after preparation and before submitting a new lock", async () => {
     const material = createHtlcMaterial();
     const { client, wallet } = harness(material.hash);
@@ -329,7 +355,7 @@ describe("CashuTradeClient durable outgoing locks", () => {
 
   it.each([false, true])("returns only newly minted change in normal/restored reconciliation (legacy preview: %s)", async legacy => {
     const material = createHtlcMaterial();
-    const { client, dependencies, wallet, change, locked } = harness(material.hash, true);
+    const { client, dependencies, wallet, change, locked, prepared: sdkPreview } = harness(material.hash, true);
     const terms = expected(material.hash);
     const funding = pocket();
     funding.proofs.push({
@@ -338,17 +364,19 @@ describe("CashuTradeClient durable outgoing locks", () => {
       secret: "synthetic-unselected-secret",
       C: `03${"08".repeat(32)}`
     });
+    if (legacy) funding.proofs.push(...Array.from({ length: 3 }, (_, index) => ({
+      ...funding.proofs[1]!, secret: "x".repeat(60000) + index
+    })));
     const prepared = await client.prepareOutgoingLock({ pocket: funding, expected: terms, now: 1000 });
     if (legacy) {
-      const unselected = ordinaryProof(2, 8);
-      unselected.secret = "synthetic-unselected-secret";
-      prepared.preview.unselectedProofs = serializeProofs([unselected]);
+      prepared.preview.unselectedProofs = serializeProofs(sdkPreview.unselectedProofs!);
       // This offline harness's commitment provider returns the canonical input
       // verbatim. Reconstruct an authentic historical artifact, including its
       // original unselected field, rather than editing an authenticated journal.
       prepared.operationCommitment = JSON.stringify({
         ...JSON.parse(prepared.operationCommitment), preview: prepared.preview
       });
+      expect(JSON.stringify(prepared).length > RESOURCE_LIMITS.cashuPreparationBytes).toBe(true);
     }
     // Match pinned SDK completeSwap: untouched proofs are echoed only when
     // included in the supplied preview. New journals deliberately omit them.
