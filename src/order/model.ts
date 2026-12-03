@@ -180,6 +180,10 @@ export function quoteAmountForSettlement(
   return quote.toString();
 }
 
+export function isSupportedOrderTimestamp(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000;
+}
+
 export function createOrderState(input: CreateOrderInput): OrderState {
   if (input.side !== "buy" && input.side !== "sell") {
     throw new Error("Order side must be buy or sell");
@@ -198,13 +202,13 @@ export function createOrderState(input: CreateOrderInput): OrderState {
   if (input.side === "buy" && (offeredUnit !== quoteUnit || requestedUnit !== baseUnit)) {
     throw new Error("Buy orders must offer the quote unit and request the base unit");
   }
-  if (!Number.isSafeInteger(input.createdAt) || input.createdAt < 0) {
+  if (!isSupportedOrderTimestamp(input.createdAt)) {
     throw new Error("Creation time must be a Unix timestamp");
   }
 
   const expiresAt = input.expiresAt ?? input.createdAt + 2_592_000;
-  if (!Number.isSafeInteger(expiresAt) || expiresAt <= input.createdAt) {
-    throw new Error("Order expiry must be after creation");
+  if (!isSupportedOrderTimestamp(expiresAt) || expiresAt <= input.createdAt) {
+    throw new Error("Order expiry must be after creation and within the supported date range");
   }
   const amount = integer(input.amount, "Order amount");
   const priceCentsPerBtc = canonicalPriceCentsPerBtc(input.priceCentsPerBtc);
@@ -458,6 +462,7 @@ export async function buildOrderBook(
   const eligible: OrderRecord[] = [];
   for (const record of records) {
     if (!record.verified) continue;
+    if (!isSupportedOrderTimestamp(record.state.expires_at) || !isSupportedOrderTimestamp(record.state.created_at)) continue;
     if (["filled", "canceled", "expired"].includes(record.state.status)) continue;
     if (now >= record.state.expires_at) continue;
     if (effectiveAvailable(record.state, now) <= 0n) continue;

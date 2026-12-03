@@ -25,7 +25,7 @@ evidence; a passing suite alone does not close an item.
 | I17 | Open | Consistent private-store encryption and plaintext migration cleanup. |
 | I18 | Open | Redact untrusted errors at every public boundary. |
 | I19 | Open | Aggregate resource and retention budgets. |
-| I20 | Open | Supported timestamp range and isolated row rendering. |
+| I20 | Fixed | Order construction/signed ingress reject Unix timestamps outside JavaScript's date range; book filtering and per-row rendering isolate corrupt cached rows. Domain and mixed-row UI regressions. |
 | I21 | Open | Consistent partial-fill support across book and admission. |
 | I22 | Open | Unit-aware pricing or explicit supported-market restriction. |
 | I23 | Open | Final exact-term authorization. |

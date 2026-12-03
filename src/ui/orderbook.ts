@@ -277,12 +277,21 @@ function renderSideTable(
   const overflowRows: HTMLTableRowElement[] = [];
   orders.forEach((order, index) => {
     const previous = rows.get(order.eventId);
-    const row = previous?.dataset.canCancel === String(Boolean(options.canCancel?.(order))) ? previous : orderRow(
-      order,
-      market,
-      order.address === best?.address ? label === "Asks" ? "ask" : "bid" : undefined,
-      options
-    );
+    let row: HTMLTableRowElement;
+    try {
+      row = previous?.dataset.canCancel === String(Boolean(options.canCancel?.(order))) ? previous : orderRow(
+        order,
+        market,
+        order.address === best?.address ? label === "Asks" ? "ask" : "bid" : undefined,
+        options
+      );
+    } catch {
+      // A corrupt cached record must not prevent healthy orders from rendering.
+      row = element("tr");
+      const unavailable = element("td", "Order unavailable");
+      unavailable.colSpan = 3;
+      row.append(unavailable);
+    }
     const isBest = order.address === best?.address;
     row.setAttribute("aria-label", isBest ? `Best ${label === "Asks" ? "ask" : "bid"}` : label === "Asks" ? "Ask" : "Bid");
     if (isBest) row.dataset.best = label === "Asks" ? "ask" : "bid";

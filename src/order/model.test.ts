@@ -20,6 +20,14 @@ const askOne = "11111111-1111-4111-8111-111111111111";
 const bidOne = "22222222-2222-4222-8222-222222222222";
 
 describe("Granola order model", () => {
+  it.each([8_640_000_000_001, Number.MAX_SAFE_INTEGER])("rejects expiry outside JavaScript's supported dates (%s)", expiresAt => {
+    expect(() => createOrderState({
+      orderId: askOne, createdAt: 1_700_000_000, expiresAt, side: "sell",
+      baseUnit: "sat", quoteUnit: "usd", offered: { unit: "sat", mint: testnut },
+      requested: { unit: "usd", acceptableMints: [nofee] }, amount: "2000", priceCentsPerBtc: "5050000"
+    })).toThrow("supported date range");
+  });
+
   it("creates a canonical ask with explicit 30-day expiry and indexed markets", async () => {
     const state = createOrderState({
       orderId: askOne,

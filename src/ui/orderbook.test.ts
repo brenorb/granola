@@ -48,6 +48,19 @@ function record(
 }
 
 describe("order-book presentation", () => {
+  it("isolates an unrenderable cached row while healthy orders remain actionable", async () => {
+    const invalid = record(askHigh, "sell", "5200000");
+    const healthy = record(askLow, "sell", "5050000");
+    const book = await buildOrderBook([invalid, healthy], market, 1_700_000_100);
+    invalid.state.expires_at = Number.MAX_SAFE_INTEGER;
+    const root = document.createElement("section");
+    expect(() => renderOrderBook(root, { status: "ready", book }, { onTake: vi.fn() })).not.toThrow();
+    expect(root.textContent).toContain("Order unavailable");
+    expect(root.querySelectorAll("button[data-take-order]")).toHaveLength(1);
+    expect(root.querySelector(`[data-order-id="${askLow}"]`)).not.toBeNull();
+    expect((await buildOrderBook([invalid, healthy], market, 1_700_000_100)).asks).toEqual([healthy]);
+  });
+
   it("preserves an unchanged row's amount, focus and busy action during live updates", async () => {
     const root = document.createElement("section");
     document.body.append(root);
