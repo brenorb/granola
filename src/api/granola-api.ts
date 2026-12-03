@@ -8,7 +8,7 @@ import type {
 } from "../cashu/client.js";
 import { tokenFingerprint, type TokenReceiveCheckpoint } from "../cashu/client.js";
 import { preparedTokenSummary, tokenImportInputs } from "../cashu/import-inputs.js";
-import { boundedTextBytes } from "../core/resource-limits.js";
+import { RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes, boundedTextBytes } from "../core/resource-limits.js";
 import { TOKEN_DECODE_LIMIT } from "../cashu/token-budget.js";
 import { TokenImportRepository } from "../storage/token-import-repository.js";
 import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
@@ -48,6 +48,23 @@ interface StoredQuote {
   quote: CashuQuote;
   prepared?: PreparedMintIssuance;
   credited?: true;
+}
+
+export const QUOTE_RETENTION = Object.freeze({ records: 128, pending: 8,
+  bytes: RESOURCE_LIMITS.privateStoreBytes, recordBytes: RESOURCE_LIMITS.sessionBytes });
+
+function assertQuoteAdmission(current: readonly StoredQuote[], additions: readonly (StoredQuote | undefined)[]): void {
+  if (!additions.length) return;
+  if (current.length + additions.length > QUOTE_RETENTION.records ||
+    current.filter(item => !item.credited).length + additions.filter(item => !item?.credited).length > QUOTE_RETENTION.pending) {
+    throw new ResourceLimitError();
+  }
+  let charged = 2048;
+  for (const record of [...current, ...additions]) {
+    const size = record ? boundedJsonBytes(record, additions.includes(record) ? QUOTE_RETENTION.recordBytes : QUOTE_RETENTION.bytes) : 0;
+    charged += record?.credited ? size : Math.max(size, QUOTE_RETENTION.recordBytes);
+    if (charged > QUOTE_RETENTION.bytes) throw new ResourceLimitError();
+  }
 }
 
 export interface PublicQuote {
@@ -137,6 +154,10 @@ export class QuoteRepository {
   tokenImports(): TokenImportRepository { return new TokenImportRepository(this.driver); }
   profileRecovery(): ProfileRecoveryRepository { return new ProfileRecoveryRepository(this.driver); }
 
+  async assertNewQuoteAdmission(): Promise<void> {
+    assertQuoteAdmission(await this.load(), [undefined]);
+  }
+
   async load(): Promise<StoredQuote[]> {
     return withStorageLock(this.driver, "quotes", async () => {
       const value = await loadPrivateValue(this.encrypted, this.driver, QUOTE_KEY, assertStoredQuotes);
@@ -149,6 +170,10 @@ export class QuoteRepository {
   async save(quotes: StoredQuote[]): Promise<void> {
     assertStoredQuotes(quotes);
     await withStorageLock(this.driver, "quotes", async () => {
+      const current = await loadPrivateValue(this.encrypted, this.driver, QUOTE_KEY, assertStoredQuotes) ?? [];
+      assertStoredQuotes(current);
+      const refs = new Set(current.map(item => item.ref));
+      assertQuoteAdmission(current, quotes.filter(item => !refs.has(item.ref)));
       await this.encrypted.set(QUOTE_KEY, quotes);
       await this.driver.delete(QUOTE_KEY);
     });
@@ -161,6 +186,10 @@ export class QuoteRepository {
   ): Promise<void> {
     assertStoredQuotes(quotes);
     await withStorageLock(this.driver, "quotes", async () => {
+      const current = await loadPrivateValue(this.encrypted, this.driver, QUOTE_KEY, assertStoredQuotes) ?? [];
+      assertStoredQuotes(current);
+      const refs = new Set(current.map(item => item.ref));
+      assertQuoteAdmission(current, quotes.filter(item => !refs.has(item.ref)));
       await wallet.saveAlongside(state, this.driver, await this.encrypted.prepareSet(QUOTE_KEY, quotes));
       await this.driver.delete(QUOTE_KEY);
     });
@@ -218,6 +247,7 @@ export class GranolaApi {
   }
 
   private async requestMintUnlocked(input: { mintUrl: string; unit: string; amount: string }): Promise<PublicQuote> {
+    await this.quotes.assertNewQuoteAdmission();
     const quote = await this.cashu.createMintQuote({
       ...input,
       mintUrl: allowedTestMint(input.mintUrl)
@@ -245,6 +275,7 @@ export class GranolaApi {
     const result = await this.cashu.checkAndMint(stored.quote, {
       ...(stored.prepared ? { prepared: stored.prepared } : {}),
       savePrepared: async (quote, prepared) => {
+        if (!stored.prepared) boundedJsonBytes(prepared, RESOURCE_LIMITS.cashuPreparationBytes);
         quotes[index] = { ref, quote, prepared };
         await this.quotes.save(quotes);
       }

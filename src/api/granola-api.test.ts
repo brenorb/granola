@@ -7,7 +7,8 @@ import {
   MemoryStorageDriver,
   WalletRepository
 } from "../storage/wallet-repository.js";
-import { GranolaApi, QuoteRepository, type CashuPort } from "./granola-api.js";
+import { GranolaApi, QuoteRepository, QUOTE_RETENTION, type CashuPort } from "./granola-api.js";
+import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
 import { PublicOperationError, UNKNOWN_PUBLIC_ERROR } from "../core/public-error.js";
 
 function fakeCashu() {
@@ -46,6 +47,63 @@ const batch: WalletPocket = {
 };
 
 describe("Granola agent API", () => {
+  it.each(["records", "pending"] as const)("refuses new invoices before mint I/O at the %s limit while existing quotes still recover", async limit => {
+    const driver = new MemoryStorageDriver();
+    const quotes = new QuoteRepository(driver);
+    const count = QUOTE_RETENTION[limit];
+    const records = Array.from({ length: count }, (_, index) => ({ ref: `retained-${index}`,
+      quote: { ...quote, quoteId: `synthetic-quote-${index}`, state: index === 0 || limit === "pending" ? "PAID" : "ISSUED" },
+      ...(index !== 0 && limit === "records" ? { credited: true } : {})
+    }));
+    await new EncryptedStorageDriver(driver, "granola-quotes").set("granola.quotes.v1", records);
+    const cashu = fakeCashu();
+    const api = new GranolaApi(new WalletRepository(driver), quotes, cashu);
+    await expect(api.requestMint({ mintUrl: quote.mintUrl, unit: quote.unit, amount: "1" })).rejects.toThrow("Resource limit");
+    expect(cashu.createMintQuote).not.toHaveBeenCalled();
+    cashu.checkAndMint.mockImplementation(async (original, checkpoint) => {
+      const keysetId = "00deadbeefcafeee";
+      await checkpoint.savePrepared(original, { keysetId,
+        outputs: [OutputData.serialize(OutputData.createSingleRandomData(500, keysetId))] });
+      return { quote: { ...original, state: "ISSUED" }, batch };
+    });
+    const result = await api.claimMint("retained-0");
+    expect(result.wallet.balances[0]?.amount).toBe("500");
+    expect((await quotes.load())).toHaveLength(count);
+    expect((await quotes.load())[0]?.credited).toBe(true);
+  });
+
+  it("bounds a newly prepared issuance before the port can submit it", async () => {
+    const driver = new MemoryStorageDriver();
+    const quotes = new QuoteRepository(driver);
+    await quotes.save([{ ref: "paid", quote: { ...quote, state: "PAID" } }]);
+    const cashu = fakeCashu();
+    const submit = vi.fn();
+    cashu.checkAndMint.mockImplementation(async (original, checkpoint) => {
+      const keysetId = "00deadbeefcafeee";
+      const output = OutputData.serialize(OutputData.createSingleRandomData(1, keysetId));
+      await checkpoint.savePrepared(original, { keysetId, outputs: Array(1000).fill(output) });
+      submit();
+      return { quote: { ...original, state: "ISSUED" }, batch };
+    });
+    await expect(new GranolaApi(new WalletRepository(driver), quotes, cashu).claimMint("paid")).rejects.toThrow("Resource limit");
+    expect(submit).not.toHaveBeenCalled();
+    expect((await quotes.load())[0]?.prepared).toBeUndefined();
+  });
+
+  it("applies new quote byte limits to both repository entry paths without blocking legacy updates", async () => {
+    const driver = new MemoryStorageDriver();
+    const repository = new QuoteRepository(driver);
+    const oversized = [{ ref: "legacy-large", quote: { ...quote, request: "x".repeat(65537) } }];
+    await expect(repository.save(oversized)).rejects.toThrow("Resource limit");
+    const wallet = new WalletRepository(driver);
+    await expect(repository.saveWithWallet(oversized, wallet, await wallet.load())).rejects.toThrow("Resource limit");
+    expect(await repository.load()).toHaveLength(0);
+    await new EncryptedStorageDriver(driver, "granola-quotes").set("granola.quotes.v1", oversized);
+    await repository.save([{ ...oversized[0]!, quote: { ...oversized[0]!.quote, state: "PAID" } }]);
+    expect((await repository.load())[0]?.quote.request.length).toBe(65537);
+    await expect(repository.assertNewQuoteAdmission()).rejects.toThrow("Resource limit");
+  });
+
   it("redacts a mint's error and its attached request data at the public SDK boundary", async () => {
     const driver = new MemoryStorageDriver();
     const cashu = fakeCashu();

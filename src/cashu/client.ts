@@ -1,4 +1,4 @@
-import { POSITIVE_INTEGER_TEXT, ResourceLimitError } from "../core/resource-limits.js";
+import { POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes } from "../core/resource-limits.js";
 import { assertTokenDecodeBudget } from "./token-budget.js";
 import { preparedTokenSummary } from "./import-inputs.js";
 import { MintClockSampler, type MintClockSample } from "./mint-clock.js";
@@ -349,10 +349,12 @@ export class CashuClient {
     const prepared = checkpoint.prepared;
     if (!prepared) {
       const preview = await wallet.prepareMint("bolt11", checked.amount, checked);
-      await checkpoint.savePrepared(quote, {
+      const preparation = {
         keysetId: preview.keysetId,
         outputs: preview.outputData.map((output) => OutputData.serialize(output))
-      });
+      };
+      boundedJsonBytes(preparation, RESOURCE_LIMITS.cashuPreparationBytes);
+      await checkpoint.savePrepared(quote, preparation);
       return wallet.completeMint(preview);
     }
 

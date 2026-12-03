@@ -111,6 +111,14 @@ admission limits. Regressions cover record/pending/byte ceilings, retained recei
 pending-slot release, oversized manifest refusal before mint submission, and
 unchanged legacy checkpoint recovery.
 
+Funding-quote admission is capped at 128 retained quotes, eight uncredited quotes,
+and an 8 MiB charged store budget with 512 KiB reserved per uncredited quote. The
+API checks capacity before requesting an invoice; both repository insertion paths
+also check new records. New issuance preparations fit within 128 KiB before the
+checkpoint callback and mint submission. Existing quote updates and exact-output
+recovery remain writable, including legacy larger records. Tests cover pre-network
+refusal, both insertion paths, oversized new preparation and recovery at capacity.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,
