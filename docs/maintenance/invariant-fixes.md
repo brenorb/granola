@@ -11,7 +11,7 @@ evidence; a passing suite alone does not close an item.
 | I03 | Fixed | Encrypted import preparation precedes mint submission; wallet credit and receipt commit atomically. Five interruption points and restore-integrity regressions. |
 | I04 | Fixed | New acceptances use the bounded 10/20/30-minute profile, original signed order expiry, and saved negotiation horizon. Wire and model regressions reject excessive or late deadlines. |
 | I05 | Open | Independent clock evidence and non-regressing scheduling. |
-| I06 | Open | Fresh cutoff checks at irreversible submission. |
+| I06 | Fixed | Fresh clock checks after awaited restore and immediately before SDK swap submission; chosen claim cutoff is committed. Late lock/claim regressions prove zero submissions while accepted outputs still restore. |
 | I07 | Fixed | Recovery runtime and resumption do not await relay probes or subscriptions. Stalled/failed probe and subscription regressions. |
 | I08 | Fixed | Rejected startup promises clear; relay probes retry independently. Runtime retry regression. |
 | I09 | Open | Proof authenticity independent of UNSPENT status. |

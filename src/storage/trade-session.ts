@@ -585,7 +585,8 @@ function validateCashuOperation(value: unknown): asserts value is CashuOperation
     "preview",
     "spentSecrets",
     "expected",
-    "operationCommitment"
+    "operationCommitment",
+    ...(artifact.submissionCutoff === undefined ? [] : ["submissionCutoff"])
   ], "Cashu operation artifact");
   if (
     artifact.version !== 1 ||
@@ -601,6 +602,11 @@ function validateCashuOperation(value: unknown): asserts value is CashuOperation
   ) throw new Error("Cashu operation artifact is invalid");
   object(artifact.preview, "Cashu operation preview");
   validateExpectedLock(artifact.expected);
+  if (artifact.submissionCutoff !== undefined && (operation.kind !== "claim" ||
+    !Number.isSafeInteger(artifact.submissionCutoff) || (artifact.submissionCutoff as number) < 0 ||
+    (artifact.submissionCutoff as number) > ((artifact.expected as Record<string, unknown>).locktime as number) - 120)) {
+    throw new Error("Cashu claim submission cutoff is invalid");
+  }
   const expected = artifact.expected as Record<string, unknown>;
   if (
     artifact.mintUrl !== expected.mintUrl ||

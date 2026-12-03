@@ -163,6 +163,7 @@ function harness(hash: string, withUnselected = false) {
   } as unknown as Wallet;
 
   let currentSnapshot = snapshot(locked);
+  let currentTime = 1000;
   const dependencies: CashuTradeDependencies = {
     wallet: vi.fn(async () => wallet),
     inspectToken: vi.fn(() => ({ mintUrl, unit: "sat", amount: "11" })),
@@ -177,7 +178,8 @@ function harness(hash: string, withUnselected = false) {
     currentSnapshot = next;
   };
   return {
-    client: new CashuTradeClient(dependencies),
+    client: new CashuTradeClient(dependencies, () => currentTime),
+    setTime: (now: number) => { currentTime = now; },
     wallet,
     locked,
     change,
@@ -343,6 +345,27 @@ describe("CashuTradeClient durable outgoing locks", () => {
 });
 
 describe("incoming lock validation and settlement", () => {
+  it.each(["claim", "outgoing-lock"] as const)("rechecks the %s cutoff after awaited restoration", async kind => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const terms = expected(material.hash);
+    const cutoff = 1480;
+    const prepared = kind === "claim" ? await h.client.prepareClaim({
+      token: "synthetic-encoded-lock", expected: terms, preimage: material.preimage,
+      settlementPrivateKey: "synthetic-key-handle", now: 1400, claimCutoff: cutoff
+    }) : await h.client.prepareOutgoingLock({ pocket: pocket(), expected: terms, now: 1000 });
+    vi.mocked(h.dependencies.recover).mockImplementation(async () => { h.setTime(cutoff); return undefined; });
+    const complete = () => kind === "claim"
+      ? h.client.completeClaim(prepared, "synthetic-key-handle", terms)
+      : h.client.completeOutgoingLock(prepared, terms);
+    await expect(complete()).rejects.toThrow(/submission-cutoff-reached/);
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+    vi.mocked(h.dependencies.recover).mockResolvedValue(kind === "claim"
+      ? { keep: h.claimed, send: [] } : { keep: h.change, send: h.locked });
+    await expect(complete()).resolves.toBeDefined();
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+  });
+
   it("restores interrupted claims without ever submitting them again", async () => {
     const material = createHtlcMaterial();
     const { client, dependencies, wallet } = harness(material.hash);
@@ -537,7 +560,7 @@ describe("incoming lock validation and settlement", () => {
 
   it("prepares refunds and observes a spent preimage only through the internal method", async () => {
     const material = createHtlcMaterial();
-    const { client, locked, setSnapshot } = harness(material.hash);
+    const { client, locked, setSnapshot, setTime } = harness(material.hash);
     const prepared = await client.prepareRefund({
       token: "synthetic-encoded-lock",
       expected: expected(material.hash),
@@ -547,6 +570,7 @@ describe("incoming lock validation and settlement", () => {
       expiryGrace: 60
     });
     expect(prepared.kind).toBe("refund");
+    setTime(2261);
     const refunded = await client.completeRefund(
       prepared,
       "synthetic-refund-key-handle",

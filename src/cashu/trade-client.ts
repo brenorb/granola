@@ -63,6 +63,7 @@ export interface PreparedTradeOperation {
   spentSecrets: string[];
   expected: ExpectedHtlcLock;
   operationCommitment: string;
+  submissionCutoff?: number;
 }
 
 export interface RedactedLockSummary extends HtlcValidationSummary {
@@ -175,7 +176,8 @@ async function assertArtifact(
     unit: artifact.unit,
     preview: artifact.preview,
     spentSecrets: artifact.spentSecrets,
-    expected: artifact.expected
+    expected: artifact.expected,
+    ...(artifact.submissionCutoff === undefined ? {} : { submissionCutoff: artifact.submissionCutoff })
   }), "artifact-commitment");
   assertTrade(normalizeMintUrl(artifact.mintUrl) === normalizeMintUrl(expected.mintUrl), "artifact-mint");
   assertTrade(artifact.unit.trim().toLowerCase() === expected.unit.trim().toLowerCase(), "artifact-unit");
@@ -193,7 +195,8 @@ async function operationCommitment(
     unit: artifact.unit.trim().toLowerCase(),
     expected: canonicalExpected(artifact.expected),
     preview: artifact.preview,
-    spentSecrets: artifact.spentSecrets
+    spentSecrets: artifact.spentSecrets,
+    ...(artifact.submissionCutoff === undefined ? {} : { submissionCutoff: artifact.submissionCutoff })
   }));
 }
 
@@ -291,7 +294,23 @@ interface OpenedLock {
 }
 
 export class CashuTradeClient {
-  constructor(private readonly dependencies: CashuTradeDependencies = defaultDependencies()) {}
+  constructor(
+    private readonly dependencies: CashuTradeDependencies = defaultDependencies(),
+    private readonly now: () => number = () => Math.floor(Date.now() / 1000)
+  ) {}
+
+  private assertSubmissionTime(artifact: PreparedTradeOperation): void {
+    const now = this.now();
+    assertTrade(Number.isSafeInteger(now) && now >= 0, "submission-clock");
+    const expected = artifact.expected;
+    if (artifact.kind === "refund") {
+      assertTrade(now > expected.locktime + 60, "refund-cutoff-not-reached");
+    } else {
+      const cutoff = artifact.kind === "outgoing-lock"
+        ? expected.deadlines.short - 120 : expected.locktime - 120;
+      assertTrade(now < Math.min(cutoff, artifact.submissionCutoff ?? cutoff), "submission-cutoff-reached");
+    }
+  }
 
   async prepareOutgoingLock(input: {
     pocket: WalletPocket;
@@ -339,6 +358,7 @@ export class CashuTradeClient {
     const wallet = await this.dependencies.wallet(artifact.mintUrl, artifact.unit);
     this.assertOutgoingOutputs(wallet, preview, expected);
     const recovered = await this.dependencies.recover(wallet, preview);
+    if (!recovered) this.assertSubmissionTime(artifact);
     const completed = recovered
       ? { changeProofs: recovered.keep, lockedProofs: recovered.send }
       : await completeHtlcLock(wallet, preview);
@@ -391,6 +411,8 @@ export class CashuTradeClient {
     claimCutoff: number;
   }): Promise<PreparedTradeOperation> {
     const opened = await this.openValidated(input.token, input.expected);
+    assertTrade(Number.isSafeInteger(input.claimCutoff) && input.claimCutoff >= 0 &&
+      input.claimCutoff <= input.expected.locktime - 120, "claim-cutoff");
     const preview = await prepareHtlcClaim(opened.wallet, {
       lockedProofs: opened.proofs,
       hash: input.expected.hash,
@@ -400,7 +422,7 @@ export class CashuTradeClient {
       claimCutoff: input.claimCutoff,
       requireDleq: opened.requireDleq
     });
-    return this.preparedSpend("claim", opened, preview, input.expected);
+    return this.preparedSpend("claim", opened, preview, input.expected, input.claimCutoff);
   }
 
   async completeClaim(
@@ -411,6 +433,7 @@ export class CashuTradeClient {
     const preview = await assertArtifact(this.dependencies, artifact, "claim", expected);
     const wallet = await this.dependencies.wallet(artifact.mintUrl, artifact.unit);
     const recovered = await this.dependencies.recover(wallet, preview);
+    if (!recovered) this.assertSubmissionTime(artifact);
     const proofs = recovered?.keep ?? await completeHtlcClaim(wallet, preview, settlementPrivateKey);
     return this.completedSpend(artifact, proofs);
   }
@@ -443,6 +466,7 @@ export class CashuTradeClient {
     const preview = await assertArtifact(this.dependencies, artifact, "refund", expected);
     const wallet = await this.dependencies.wallet(artifact.mintUrl, artifact.unit);
     const recovered = await this.dependencies.recover(wallet, preview);
+    if (!recovered) this.assertSubmissionTime(artifact);
     const proofs = recovered?.keep ?? await completeHtlcRefund(wallet, preview, refundPrivateKey);
     return this.completedSpend(artifact, proofs);
   }
@@ -478,7 +502,8 @@ export class CashuTradeClient {
     kind: "claim" | "refund",
     opened: OpenedLock,
     preview: SwapPreview,
-    expected: ExpectedHtlcLock
+    expected: ExpectedHtlcLock,
+    submissionCutoff?: number
   ): Promise<PreparedTradeOperation> {
     const spentSecrets = preview.inputs.map((proof) => proof.secret);
     assertTrade(spentSecrets.length > 0, "prepared-inputs");
@@ -490,7 +515,8 @@ export class CashuTradeClient {
       preview: serializeSwapPreview(preview),
       spentSecrets,
       expected,
-      operationCommitment: ""
+      operationCommitment: "",
+      ...(submissionCutoff === undefined ? {} : { submissionCutoff })
     } satisfies PreparedTradeOperation;
     artifact.operationCommitment = await operationCommitment(this.dependencies, artifact);
     return artifact;

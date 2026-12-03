@@ -11,6 +11,12 @@ field use their saved reservation deadline as a conservative authorization cap;
 their existing journals remain available for recovery. Extended historical
 profiles are readable but cannot be newly negotiated.
 
+Lock/claim completion rereads the current wall clock after wallet loading and
+exact-output restoration, immediately before the SDK submission call. A claim's
+chosen cutoff is part of its immutable prepared artifact and commitment. A lost
+response can still restore accepted outputs after the cutoff; it cannot submit
+a new late claim or lock. Refund submission likewise checks current eligibility.
+
 ## Refund waiting
 
 After entering recovery, a session waiting for its refund deadline is idle.
