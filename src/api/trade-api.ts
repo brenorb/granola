@@ -1,6 +1,7 @@
 import { verifyEvent } from "nostr-tools/pure";
 import { parseProjectionEvent } from "../order/events.js";
 import { isAvailableOrderState } from "../order/model.js";
+import { unreservedPocket, type ProofReservationState } from "../core/proof-reservations.js";
 import type { OrderOutboxPort } from "../storage/order-outbox.js";
 import type {
   TradeMintPreflight,
@@ -90,6 +91,8 @@ export interface TradeApiOptions {
   orders: TradeOrderBookPort;
   cashu: TradeMintPreflightPort;
   wallets: TradeWalletPort;
+  reservations: { load(): Promise<ProofReservationState> };
+  runFundingExclusive: <T>(action: () => Promise<T>) => Promise<T>;
   spendability: TradeSpendabilityPort;
   sessions: TradeStartRepository;
   market: ExactMarket;
@@ -241,8 +244,12 @@ export class TradeApi {
   private readonly now: () => number;
   private readonly sessionFactory: TradeSessionFactoryPort;
   private readonly orderOutbox: TradeApiOptions["orderOutbox"];
+  private readonly reservations: TradeApiOptions["reservations"];
+  private readonly runFundingExclusive: TradeApiOptions["runFundingExclusive"];
 
   constructor(options: TradeApiOptions) {
+    this.reservations = options.reservations;
+    this.runFundingExclusive = options.runFundingExclusive;
     this.orderOutbox = options.orderOutbox;
     this.coordinator = options.coordinator;
     this.orders = options.orders;
@@ -378,14 +385,19 @@ export class TradeApi {
     if (funding.keyset !== marketKeyset) {
       throw new Error(`Session ${fundingLeg} keyset changed after exact mint preflight`);
     }
-    const pocket = exactPocket(
-      await this.wallets.load(),
-      funding.mintUrl,
-      funding.unit,
-      fundingLeg
-    );
-    const spendability = await this.spendability.inspectTradeSpendability(pocket);
-    assertFunding(pocket, spendability, funding.amount, fundingLeg);
+    await this.runFundingExclusive(async () => {
+      const [wallet, reservations] = await Promise.all([this.wallets.load(), this.reservations.load()]);
+      // Keep the exact-pocket diagnostic while excluding every durable allocation.
+      exactPocket(wallet, funding.mintUrl, funding.unit, fundingLeg);
+      const pocket = unreservedPocket(
+        wallet,
+        reservations,
+        funding.mintUrl,
+        funding.unit
+      );
+      const spendability = await this.spendability.inspectTradeSpendability(pocket);
+      assertFunding(pocket, spendability, funding.amount, fundingLeg);
+    });
   }
 
   private assertBoundTaker(

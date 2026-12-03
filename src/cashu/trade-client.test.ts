@@ -45,7 +45,7 @@ function ordinaryProof(amount: number, nonce: number): Proof {
   };
 }
 
-function point(proof: Proof): string {
+function point(proof: Pick<Proof, "secret">): string {
   return hashToCurve(new TextEncoder().encode(proof.secret)).toHex(true);
 }
 
@@ -203,6 +203,18 @@ function pocket(): WalletPocket {
 }
 
 describe("CashuTradeClient durable outgoing locks", () => {
+  it("rechecks spent funding after preparation and before submitting a new lock", async () => {
+    const material = createHtlcMaterial();
+    const { client, wallet } = harness(material.hash);
+    const terms = expected(material.hash);
+    const artifact = await client.prepareOutgoingLock({ pocket: pocket(), expected: terms, now: 1000 });
+    vi.mocked(wallet.checkProofsStates).mockImplementationOnce(async proofs => proofs.map(proof => ({
+      Y: point(proof), state: CheckStateEnum.SPENT, witness: null
+    })));
+    await expect(client.completeOutgoingLock(artifact, terms)).rejects.toThrow("proof-not-unspent");
+    expect(wallet.completeSwap).not.toHaveBeenCalled();
+  });
+
   it("prepares from stored proofs and returns a recoverable preview plus exact spent references", async () => {
     const material = createHtlcMaterial();
     const { client, calls } = harness(material.hash);

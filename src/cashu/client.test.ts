@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => {
       getCheapestKeyset: vi.fn()
     },
     maxSpendableAfterFees: vi.fn(),
+    checkProofsStates: vi.fn(),
     createMintQuoteBolt11: vi.fn(),
     checkMintQuoteBolt11: vi.fn(),
     mintProofsBolt11: vi.fn(),
@@ -76,12 +77,15 @@ vi.mock("@cashu/cashu-ts", async importOriginal => ({
 }));
 
 import { CashuClient } from "./client.js";
-import { OutputData } from "@cashu/cashu-ts";
+import { OutputData, hashToCurve } from "@cashu/cashu-ts";
 
 describe("Cashu client adapter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.wallet.loadMint.mockResolvedValue(undefined);
+    mocks.wallet.checkProofsStates.mockImplementation(async (proofs: Array<{ secret: string }>) => proofs.map(proof => ({
+      Y: hashToCurve(new TextEncoder().encode(proof.secret)).toHex(true), state: "UNSPENT"
+    })));
     mocks.wallet.getMintInfo.mockReturnValue({
       cache: {
         name: "Testnut",
@@ -202,6 +206,19 @@ describe("Cashu client adapter", () => {
     expect(mocks.wallet.maxSpendableAfterFees).toHaveBeenCalledWith([
       expect.objectContaining({ id: "00deadbeefcafeee" })
     ]);
+  });
+
+  it.each(["SPENT", "PENDING", "missing", "wrong-point"])("rejects funding with fresh %s state evidence", async state => {
+    const secret = "offline-funding-marker";
+    const Y = hashToCurve(new TextEncoder().encode(secret)).toHex(true);
+    mocks.wallet.checkProofsStates.mockResolvedValueOnce(state === "missing" ? [] : [{
+      Y: state === "wrong-point" ? "02".repeat(33) : Y,
+      state: state === "wrong-point" ? "UNSPENT" : state
+    }]);
+    await expect(new CashuClient().inspectTradeSpendability({ mintUrl: "https://testnut.cashu.space", unit: "sat",
+      proofs: [{ amount: "1000", id: "00deadbeefcafeee", secret, C: "02".repeat(33) }]
+    })).rejects.toThrow(/proof-(not-unspent|state)/);
+    expect(mocks.wallet.maxSpendableAfterFees).not.toHaveBeenCalled();
   });
 
   it("checks a quote and only mints exact proofs after it is PAID", async () => {

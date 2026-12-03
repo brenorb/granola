@@ -30,6 +30,12 @@ provide the same `coordinationKey` for connections to the same backing store;
 the built-in IndexedDB driver supplies it automatically. Browser writes require
 Web Locks, including when using the SDK directly.
 
+`TradeApi` requires a reservation reader and `runFundingExclusive`, supplied by
+the browser runtime from the same wallet operation lock. Admission excludes
+reserved proofs and checks exact NUT-07 states before estimating fees. A stale
+pocket containing spent or pending proofs is refused. Admission is a snapshot;
+outgoing lock execution rechecks its selected inputs before submission.
+
 ## Methods
 
 These are individual API examples, not a script to execute from top to bottom.

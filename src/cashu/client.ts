@@ -19,7 +19,7 @@ import {
   type WalletPocket
 } from "../core/wallet.js";
 import { loadMintWallet } from "./mint-wallet.js";
-import { deserializeSwapPreview, serializeSwapPreview, type SerializedSwapPreview } from "./htlc.js";
+import { assertUnspentProofs, deserializeSwapPreview, serializeSwapPreview, type SerializedSwapPreview } from "./htlc.js";
 
 export interface Bolt11Capability {
   unit: string;
@@ -260,6 +260,7 @@ export class CashuClient {
       return sum + BigInt(proof.amount);
     }, 0n);
     const wallet = await this.wallet(mintUrl, unit);
+    assertUnspentProofs(proofs, await wallet.checkProofsStates(proofs));
     const spendable = BigInt(wallet.maxSpendableAfterFees(proofs).toString());
     if (spendable < 0n || spendable > face) {
       throw new Error("Trade funding spendability result is invalid");

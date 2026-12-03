@@ -242,6 +242,8 @@ export async function createBrowserTradeRuntime(
       orderOutbox: input.orderOutbox,
       cashu,
       wallets: input.wallet,
+      reservations,
+      runFundingExclusive: action => input.wallet.runExclusive(action),
       spendability: cashu,
       sessions,
       market: TEST_MARKET,

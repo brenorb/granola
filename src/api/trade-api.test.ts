@@ -379,6 +379,8 @@ function options(overrides: Partial<TradeApiOptions> = {}): {
     orders: books,
     cashu: mints,
     wallets: { load: async () => wallet(quoteMint, "usd", "20") },
+    reservations: { load: async () => ({ version: 1, revision: 0, reservations: [] }) },
+    runFundingExclusive: async action => action(),
     spendability,
     sessions,
     market,
@@ -607,6 +609,25 @@ describe("trade start API", () => {
     expect(mints.inspectTradeMint).toHaveBeenCalledTimes(2);
     expect(sessions.save).not.toHaveBeenCalled();
     expect(sessions.createTakerForRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(["taker", "maker"] as const)("excludes durable reservations from %s funding admission", async role => {
+    const mintUrl = role === "taker" ? quoteMint : baseMint;
+    const unit = role === "taker" ? "usd" : "sat";
+    const amount = role === "taker" ? "20" : "1000";
+    const fixture = options({
+      wallets: { load: async () => wallet(mintUrl, unit, amount) },
+      reservations: { load: async () => ({ version: 1, revision: 1, reservations: [{
+        proofSecret: `${unit}-secret-0`, sessionId: "aa".repeat(32), mintUrl, unit, reservedAt: now - 1
+      }] }) }
+    });
+    const start = role === "taker" ? fixture.api.takeOrder({ requestId, address: order().address,
+      expectedProjectionId: order().eventId, expectedRevision: "0", fillBaseAmount: "1000"
+    }) : fixture.api.acceptReserveProposal(await proposal());
+    await expect(start).rejects.toThrow("no unreserved proofs");
+    expect(fixture.spendability.inspectTradeSpendability).not.toHaveBeenCalled();
+    expect(fixture.sessions.createTakerForRequest).not.toHaveBeenCalled();
+    expect(fixture.sessions.createMakerForOrder).not.toHaveBeenCalled();
   });
 
   it("uses exact mixed-keyset proof selection and nonzero fees for taker funding", async () => {

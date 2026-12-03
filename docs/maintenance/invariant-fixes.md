@@ -31,7 +31,7 @@ evidence; a passing suite alone does not close an item.
 | I23 | Open | Final exact-term authorization. |
 | I24 | Open | Publication labels reflect ACK evidence. |
 | I25 | Open | State-aware profile deletion and recoverable backups. Pending imports already block wallet clearing. |
-| I26 | Open | Fresh unreserved funding admission. |
+| I26 | Fixed | Admission reads wallet/reservations under the shared operation lock and excludes all allocated secrets. Spendability requires fresh, exact NUT-07 UNSPENT evidence; new outgoing submissions recheck their selected inputs after restore. Regressions cover both admission roles, spent/pending/missing/mismatched states and an intervening external spend. |
 | I27 | Open | Outgoing/receiving envelope capacity agreement before exposure. |
 | I28 | Fixed | Whole mint HTTP and NIP-11 deadlines include body reads; relay acquisition, AUTH and publications are bounded. Tests cover ignored abort, stalled bodies, caller cancellation and late socket cleanup. Ambiguous acceptance retains exact journals. |
 

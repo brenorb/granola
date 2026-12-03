@@ -228,6 +228,11 @@ function assertStateMapping(proofs: Proof[], states: ProofState[]): void {
   });
 }
 
+export function assertUnspentProofs(proofs: Proof[], states: ProofState[]): void {
+  assertStateMapping(proofs, states);
+  assertInvariant(states.every(item => item.state === CheckStateEnum.UNSPENT), "proof-not-unspent");
+}
+
 function assertCanonicalLockProof(proof: Proof, expected: ExpectedHtlcLock): void {
   let secret;
   try {

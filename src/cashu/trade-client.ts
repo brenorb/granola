@@ -20,6 +20,7 @@ import { CashuClient, type TokenSummary } from "./client.js";
 import { loadMintWallet } from "./mint-wallet.js";
 import { waitForProofsSpent } from "./proof-subscription.js";
 import {
+  assertUnspentProofs,
   completeHtlcClaim,
   completeHtlcLock,
   completeHtlcRefund,
@@ -358,7 +359,10 @@ export class CashuTradeClient {
     const wallet = await this.dependencies.wallet(artifact.mintUrl, artifact.unit);
     this.assertOutgoingOutputs(wallet, preview, expected);
     const recovered = await this.dependencies.recover(wallet, preview);
-    if (!recovered) this.assertSubmissionTime(artifact);
+    if (!recovered) {
+      assertUnspentProofs(preview.inputs, await wallet.checkProofsStates(preview.inputs));
+      this.assertSubmissionTime(artifact);
+    }
     const completed = recovered
       ? { changeProofs: recovered.keep, lockedProofs: recovered.send }
       : await completeHtlcLock(wallet, preview);
