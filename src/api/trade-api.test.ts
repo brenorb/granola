@@ -146,7 +146,7 @@ async function proposal(
     reservation_id: identifiers.reservationId ?? reservationId,
     order_address: current.address,
     order_projection_id: current.eventId,
-    order_revision: "0",
+    order_revision: current.state.revision,
     maker_order_pubkey: maker,
     author_pubkey: getPublicKey(takerSecret),
     recipient_pubkey: maker,
@@ -178,7 +178,7 @@ async function proposal(
     now,
     expectedOrderAddress: current.address,
     expectedOrderProjectionId: current.eventId,
-    expectedOrderRevision: "0",
+    expectedOrderRevision: current.state.revision,
     expectedTermsHash: message.terms_hash
   });
 }
@@ -466,6 +466,21 @@ describe("trade start API", () => {
       quoteKeyset
     });
     expect(JSON.stringify(view)).not.toContain("privateState");
+  });
+
+  it("admits a second partial fill through both taker and maker API boundaries", async () => {
+    const current = order();
+    current.state = { ...current.state, revision: "2", status: "partially_filled", execution: "partial",
+      original_amount: "2000", remaining_amount: "1000", minimum_fill_amount: "500" };
+    const taker = options();
+    taker.books.current = current;
+    await expect(taker.api.takeOrder({ requestId, address: current.address,
+      expectedProjectionId: current.eventId, expectedRevision: "2", fillBaseAmount: "1000"
+    })).resolves.toMatchObject({ terms: { baseAmount: "1000", quoteAmount: "20" } });
+    const makerApi = options({ wallets: { load: async () => wallet(baseMint, "sat", "1000") } });
+    makerApi.books.current = current;
+    await expect(makerApi.api.acceptReserveProposal(await proposal(current)))
+      .resolves.toMatchObject({ role: "maker", terms: { baseAmount: "1000", quoteAmount: "20" } });
   });
 
   it("starts a seller session against a buy-side bid and checks base funding", async () => {

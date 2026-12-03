@@ -1,5 +1,6 @@
 import { verifyEvent } from "nostr-tools/pure";
 import { parseProjectionEvent } from "../order/events.js";
+import { isAvailableOrderState } from "../order/model.js";
 import type { OrderOutboxPort } from "../storage/order-outbox.js";
 import type {
   TradeMintPreflight,
@@ -481,7 +482,7 @@ export class TradeApi {
         state.requested.acceptable_mints.includes(this.market.baseMint);
     if (
       (state.side !== "sell" && state.side !== "buy") ||
-      state.status !== "open" ||
+      !isAvailableOrderState(state) ||
       state.expires_at <= now ||
       state.reservation !== null ||
       state.base_unit !== this.market.baseUnit ||

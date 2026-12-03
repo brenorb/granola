@@ -6,7 +6,7 @@ import {
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 
 import { normalizeMintUrl } from "../core/wallet.js";
-import type { OrderRecord } from "../order/model.js";
+import { isAvailableOrderState, type OrderRecord } from "../order/model.js";
 import {
   advanceAtomicSwapChoreography,
   initialAtomicSwapChoreography,
@@ -126,13 +126,9 @@ function assertOpenOrder(
   if (
     state.schema !== "granola/order/v1" ||
     (state.side !== "sell" && state.side !== "buy") ||
-    state.status !== "open"
-  ) throw new Error("Session factory accepts only open maker orders");
-  if (
-    state.reservation !== null ||
-    state.reserved_amount !== "0" ||
-    state.remaining_amount !== state.original_amount
-  ) throw new Error("Open order contains stale reservation state");
+    !["open", "partially_filled"].includes(state.status)
+  ) throw new Error("Session factory accepts only available maker orders");
+  if (!isAvailableOrderState(state)) throw new Error("Available order contains inconsistent amount or reservation state");
   if (!Number.isSafeInteger(now) || now < 0 || now >= state.expires_at) {
     throw new Error("Order has expired");
   }

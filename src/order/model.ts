@@ -184,6 +184,14 @@ export function isSupportedOrderTimestamp(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000;
 }
 
+export function isAvailableOrderState(state: OrderState): boolean {
+  if (state.reservation !== null || state.reserved_amount !== "0" ||
+    !/^[1-9]\d*$/.test(state.remaining_amount) || !/^[1-9]\d*$/.test(state.original_amount)) return false;
+  return state.status === "open" ? state.remaining_amount === state.original_amount
+    : state.status === "partially_filled" && state.execution === "partial" &&
+      BigInt(state.remaining_amount) < BigInt(state.original_amount);
+}
+
 export function createOrderState(input: CreateOrderInput): OrderState {
   if (input.side !== "buy" && input.side !== "sell") {
     throw new Error("Order side must be buy or sell");
@@ -463,7 +471,7 @@ export async function buildOrderBook(
   for (const record of records) {
     if (!record.verified) continue;
     if (!isSupportedOrderTimestamp(record.state.expires_at) || !isSupportedOrderTimestamp(record.state.created_at)) continue;
-    if (["filled", "canceled", "expired"].includes(record.state.status)) continue;
+    if (!isAvailableOrderState(record.state)) continue;
     if (now >= record.state.expires_at) continue;
     if (effectiveAvailable(record.state, now) <= 0n) continue;
     if (!matchesMarket(record.state, normalizedMarket)) continue;

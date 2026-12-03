@@ -26,7 +26,7 @@ evidence; a passing suite alone does not close an item.
 | I18 | Open | Redact untrusted errors at every public boundary. |
 | I19 | Open | Aggregate resource and retention budgets. |
 | I20 | Fixed | Order construction/signed ingress reject Unix timestamps outside JavaScript's date range; book filtering and per-row rendering isolate corrupt cached rows. Domain and mixed-row UI regressions. |
-| I21 | Open | Consistent partial-fill support across book and admission. |
+| I21 | Fixed | Trade API and both session factories admit a current partially-filled projection with positive unreserved remainder. Strict revision, amount, partial execution, minimum and dust guards remain; paired maker/taker regressions exercise a subsequent fill. |
 | I22 | Open | Unit-aware pricing or explicit supported-market restriction. |
 | I23 | Open | Final exact-term authorization. |
 | I24 | Open | Publication labels reflect ACK evidence. |

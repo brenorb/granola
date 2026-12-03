@@ -134,7 +134,7 @@ async function wrappedProposal(
     reservation_id: reservationId,
     order_address: order.address,
     order_projection_id: order.eventId,
-    order_revision: "0",
+    order_revision: order.state.revision,
     maker_order_pubkey: maker,
     author_pubkey: takerNostr,
     recipient_pubkey: maker,
@@ -171,7 +171,7 @@ async function wrappedProposal(
         now,
         expectedOrderAddress: message.order_address,
         expectedOrderProjectionId: message.order_projection_id,
-        expectedOrderRevision: "0",
+        expectedOrderRevision: order.state.revision,
         expectedTermsHash: message.terms_hash
       }
     ),
@@ -458,6 +458,26 @@ describe("trade session factory", () => {
       fillBaseAmount: "1000",
       clocks
     }, entropy())).rejects.toThrow(/canonical/i);
+  });
+
+  it("creates both sides of a subsequent fill from the current partial remainder", async () => {
+    const current = record();
+    current.state = { ...current.state, revision: "2", status: "partially_filled", execution: "partial",
+      original_amount: "2000", remaining_amount: "1000", minimum_fill_amount: "500" };
+    const taker = await createTakerSession({ order: current, expectedOrderProjectionId: current.eventId,
+      expectedOrderRevision: "2", market, fillBaseAmount: "1000", clocks }, entropy());
+    const opened = (await wrappedProposal(current)).proposal;
+    const makerSession = await createMakerSession({ order: current, proposal: opened, market, clocks }, entropy(3));
+    for (const session of [taker, makerSession]) {
+      expect(session.offeredProjectionRevision).toBe("2");
+      expect(session.terms.baseAmount).toBe("1000");
+      expect(session.terms.quoteAmount).toBe("20");
+    }
+    await expect(createTakerSession({ order: current, expectedOrderProjectionId: current.eventId,
+      expectedOrderRevision: "0", market, fillBaseAmount: "1000", clocks }, entropy())).rejects.toThrow("stale");
+    current.state.execution = "all_or_none";
+    await expect(createTakerSession({ order: current, expectedOrderProjectionId: current.eventId,
+      expectedOrderRevision: "2", market, fillBaseAmount: "1000", clocks }, entropy())).rejects.toThrow("inconsistent");
   });
 
   it("rejects invalid all-or-none fills and partial-fill dust", async () => {
