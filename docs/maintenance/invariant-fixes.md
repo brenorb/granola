@@ -8,7 +8,7 @@ evidence; a passing suite alone does not close an item.
 | --- | --- | --- |
 | I01 | Fixed | Recovery bypasses stale messages, retains interrupted operations and restores exact outputs. Planner, effects, storage and controller regressions. |
 | I02 | Fixed | Refund waits yield without consuming the progress budget; mint failures retry. Controller and planner regressions. |
-| I03 | Fixed | Encrypted import preparation precedes mint submission; wallet credit and receipt commit atomically. Five interruption points and restore-integrity regressions. |
+| I03 | Fixed | Encrypted import preparation precedes mint submission and reserves its inputs across reload. Wallet-owned inputs are replaced in the atomic wallet/receipt commit; legacy credited self-imports can be repaired using their original token and receipt. Five interruption points, mixed inputs, legacy repair, allocation races and restore-integrity regressions. |
 | I04 | Fixed | New acceptances use the bounded 10/20/30-minute profile, original signed order expiry, and saved negotiation horizon. Wire and model regressions reject excessive or late deadlines. |
 | I05 | Fixed | Both admission roles independently sample each distinct mint's NUT-06 server time, including full request/quantization uncertainty in the 30-second drift check. Fresh, immutable, origin-bound evidence cannot be copied or restored as authorization. New SDK submissions check the mint's upper claim/lock bound or lower refund bound; exact-output recovery bypasses clock requests. Monotonic scheduling plus refreshes outside session locks handles rollback/offline resets. Incoming validation/commit forces a fresh epoch and rechecks expiry after awaits; missing clock providers fail closed. Prepared failures retain journals, force scheduling refresh and retry into recovery. Tests cover both roles/topologies, skew/stale/unsupported/mismatched clocks, offline waits, late submissions, early refunds, expiry during validation, missing providers and clock-independent restoration. Public probing found valid time on testnut.cashudevkit.org; testnut.cashu.space returned an HTTP error. Mint honesty and clock-endpoint availability remain explicit environmental assumptions. |
 | I06 | Fixed | Fresh clock checks after awaited restore and immediately before SDK swap submission; chosen claim cutoff is committed. Late lock/claim regressions prove zero submissions while accepted outputs still restore. |
@@ -90,8 +90,13 @@ the exact replacement outputs and completion receipt atomically. Mixed imports
 leave unrelated proofs untouched; optional DLEQ metadata does not change input
 bearer identity. Regressions cover fresh imports, lost mint responses, and failures
 before and after the atomic wallet commit. Minimal receipts from older, already
-credited imports do not retain the input manifest; historical stale-input repair
-still needs separate handling.
+credited imports do not retain the input manifest. Re-importing the original token
+with its existing receipt now removes only matching stale inputs locally, without
+mint submission or re-crediting missing outputs. This offline repair matches exact
+secret/signature/amount and mint/unit; unrelated compact keysets need not be
+available. Tests cover outputs still held or already spent, unknown external
+keysets, and integers above JavaScript's safe range. The original token is required
+for repairing old minimal receipts; they cannot reconstruct a discarded manifest.
 
 Pending token-import journals also reserve their input secrets. Wallet funding
 selection sees these allocations after reload; direct trade reservations and new

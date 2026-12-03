@@ -20,11 +20,12 @@ import {
   type WalletState,
   type WalletView
 } from "../core/wallet.js";
+import type { StoredProof } from "../core/wallet.js";
 import type {
   AtomicStorageDriver,
   WalletRepository
 } from "../storage/wallet-repository.js";
-import { reconcileExactProofOutputs, reconcileTokenImport } from "../trade/wallet-reconcile.js";
+import { reconcileExactProofOutputs, reconcileTokenImport, removeCreditedTokenInputs } from "../trade/wallet-reconcile.js";
 
 const QUOTE_KEY = "granola.quotes.v1";
 const ALLOWED_TEST_MINTS = new Set([
@@ -75,6 +76,7 @@ export interface CashuPort {
     batch?: WalletPocket;
   }>;
   inspectToken(token: string): TokenSummary;
+  inspectTokenInputs(token: string, candidates: readonly StoredProof[]): WalletPocket;
   receiveToken(token: string, checkpoint: TokenReceiveCheckpoint): Promise<WalletPocket>;
   encodeToken(pocket: WalletPocket, memo?: string): string;
 }
@@ -274,7 +276,16 @@ export class GranolaApi {
     return this.imports.runExclusive(async () => {
       const id = await tokenFingerprint(token);
       const stored = await this.imports.get(id);
-      if (stored?.status === "credited") return this.getState();
+      if (stored?.status === "credited") {
+        const current = await this.wallets.load();
+        const candidates = current.pockets.filter(pocket => pocket.mintUrl === summary.mintUrl && pocket.unit === summary.unit)
+          .flatMap(pocket => pocket.proofs);
+        if (candidates.length) {
+          const next = removeCreditedTokenInputs(current, this.cashu.inspectTokenInputs(token, candidates));
+          if (next !== current) await this.wallets.save(next);
+        }
+        return this.getState();
+      }
       const batch = await this.cashu.receiveToken(token, {
         ...(stored?.status === "prepared" ? { prepared: stored.prepared } : {}),
         savePrepared: prepared => this.imports.savePrepared(id, token, prepared)

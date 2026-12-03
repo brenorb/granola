@@ -1,4 +1,4 @@
-import { Amount, OutputData, type SwapPreview, type Proof } from "@cashu/cashu-ts";
+import { Amount, OutputData, getEncodedToken, type SwapPreview, type Proof } from "@cashu/cashu-ts";
 import { describe, expect, it, vi } from "vitest";
 import { CashuClient, type TokenSummary } from "../cashu/client.js";
 import { addProofs, replaceProofs } from "../core/wallet.js";
@@ -23,6 +23,7 @@ function setup(interruption?: Interruption) {
   let issued: NonNullable<SwapPreview["keepOutputs"]> | undefined;
   let badRestore: "partial" | "duplicate" | "wrong amount" | undefined;
   const savedOutputs: string[][] = [];
+  const inputProof = { amount: Amount.from(500), id: keysetId, secret: crypto.randomUUID() as string, C: generator };
   const toProof = (output: NonNullable<SwapPreview["keepOutputs"]>[number]): Proof =>
     output.toProof({ id: keysetId, amount: output.blindedMessage.amount, C_: output.blindedMessage.B_ }, keyset);
   const originalSet = driver.set.bind(driver);
@@ -46,7 +47,7 @@ function setup(interruption?: Interruption) {
     getMintInfo: () => ({ isSupported: () => ({ supported: true }) }),
     prepareSwapToReceive: vi.fn(async () => ({
       amount: Amount.from(500), fees: Amount.from(0), keysetId,
-      inputs: [{ amount: Amount.from(500), id: keysetId, secret: crypto.randomUUID() as string, C: generator }],
+      inputs: [inputProof],
       keepOutputs: [OutputData.createSingleRandomData(250, keysetId), OutputData.createSingleRandomData(250, keysetId)]
     })),
     completeSwap: vi.fn(async (preview: SwapPreview) => {
@@ -83,11 +84,53 @@ function setup(interruption?: Interruption) {
     }
   };
   const api = (storage = driver) => new GranolaApi(new WalletRepository(storage), new QuoteRepository(storage),
-    Object.assign(new CashuClient(), { wallet: async () => wallet, inspectToken: () => summary }));
+    Object.assign(new CashuClient(), { wallet: async () => wallet, inspectToken: () => summary,
+      inspectTokenInputs: () => ({ mintUrl, unit: "sat", proofs: [{ ...inputProof, amount: "500" }] }) }));
   return { driver, wallet, api, savedOutputs, didInterrupt: () => interrupted, setBadRestore: (value: typeof badRestore) => { badRestore = value; } };
 }
 
 describe("durable token imports", () => {
+  it.each([false, true])("repairs legacy credited self-import inputs without calling the mint (outputs spent: %s)", async spent => {
+    const h = setup();
+    const preview = await h.wallet.prepareSwapToReceive();
+    h.wallet.prepareSwapToReceive.mockResolvedValue(preview);
+    await h.api().receiveToken(token);
+    const repository = new WalletRepository(h.driver);
+    const credited = await repository.load();
+    // Reproduce the old add-only commit; outputs may have been spent elsewhere.
+    const legacy = addProofs(credited, { mintUrl, unit: "sat",
+      proofs: preview.inputs.map(proof => ({ ...proof, amount: proof.amount.toString() })) });
+    await repository.save(legacy);
+    if (spent) await repository.save(replaceProofs(legacy, { ...credited.pockets[0]!,
+      spentSecrets: credited.pockets[0]!.proofs.map(proof => proof.secret), proofs: [] }));
+    const calls = h.wallet.completeSwap.mock.calls.length;
+    await h.api().receiveToken(token);
+    expect((await h.api().getState()).wallet.balances.map(balance => balance.amount)).toEqual(spent ? [] : ["500"]);
+    await h.api().receiveToken(token);
+    expect(h.wallet.completeSwap).toHaveBeenCalledTimes(calls);
+  });
+
+  it.each([keysetId, "01" + "23".repeat(32)])("decodes legacy repair inputs offline with full or compact keyset IDs (%s)", id => {
+    const client = new CashuClient();
+    const encoded = getEncodedToken({ mint: mintUrl, unit: "sat", proofs: [
+      { amount: Amount.from("9007199254740993"), id, secret: "synthetic-legacy-repair", C: generator }
+    ] });
+    const pocket = client.inspectTokenInputs(encoded, [{ amount: "9007199254740993", id,
+      secret: "synthetic-legacy-repair", C: generator }]);
+    expect(pocket.proofs[0]?.amount).toBe("9007199254740993");
+    expect(pocket.proofs[0]?.id).toBe(id);
+  });
+
+  it("repairs only owned legacy inputs even when a mixed token has unknown compact keysets", () => {
+    const owned = { amount: "1", id: keysetId, secret: "synthetic-owned-legacy", C: generator };
+    const external = { ...owned, id: "01" + "45".repeat(32), secret: "synthetic-external-legacy" };
+    const encoded = getEncodedToken({ mint: mintUrl, unit: "sat", proofs: [owned, external]
+      .map(proof => ({ ...proof, amount: Amount.from(proof.amount) })) });
+    const inputs = new CashuClient().inspectTokenInputs(encoded, [owned]);
+    expect(inputs.proofs).toHaveLength(1);
+    expect(inputs.proofs[0]?.secret === owned.secret).toBe(true);
+  });
+
   it("rejects importing trade-reserved inputs before mint submission", async () => {
     const h = setup();
     const preview = await h.wallet.prepareSwapToReceive();

@@ -12,9 +12,7 @@ export interface PreparedProofReplacement extends WalletPocket {
 }
 
 /** An import can contain both external inputs and proofs already in this wallet. */
-export function reconcileTokenImport(
-  state: WalletState, inputs: WalletPocket, output: WalletPocket
-): WalletState {
+function ownedTokenInputSecrets(state: WalletState, inputs: WalletPocket): string[] {
   const spent = new Set(inputs.proofs.map(proof => proof.secret));
   for (const pocket of state.pockets) {
     for (const proof of pocket.proofs) {
@@ -27,11 +25,23 @@ export function reconcileTokenImport(
       }
     }
   }
-  const owned = state.pockets.flatMap(pocket => pocket.proofs)
+  return state.pockets.flatMap(pocket => pocket.proofs)
     .filter(proof => spent.has(proof.secret)).map(proof => proof.secret);
+}
+
+export function reconcileTokenImport(
+  state: WalletState, inputs: WalletPocket, output: WalletPocket
+): WalletState {
+  const owned = ownedTokenInputSecrets(state, inputs);
   return owned.length
     ? reconcileProofReplacement(state, { ...output, spentSecrets: owned })
     : reconcileExactProofOutputs(state, output);
+}
+
+/** A durable completion receipt proves these original inputs were already spent. */
+export function removeCreditedTokenInputs(state: WalletState, inputs: WalletPocket): WalletState {
+  const owned = ownedTokenInputSecrets(state, inputs);
+  return owned.length ? replaceProofs(state, { ...inputs, spentSecrets: owned, proofs: [] }) : state;
 }
 
 function sameProof(left: WalletPocket["proofs"][number], right: WalletPocket["proofs"][number]): boolean {

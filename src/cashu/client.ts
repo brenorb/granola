@@ -385,6 +385,18 @@ export class CashuClient {
     };
   }
 
+  /** Internal bearer view for repairing legacy credited imports; never a browser result. */
+  inspectTokenInputs(token: string, candidates: readonly StoredProof[]): WalletPocket {
+    const metadata = getTokenMetadata(token.trim());
+    const bySecret = new Map(candidates.map(proof => [proof.secret, proof]));
+    // Legacy receipts authenticate the original token. Match its signature,
+    // amount and secret to local candidates without requiring unrelated compact
+    // keyset IDs to be expanded (those keys may no longer be available offline).
+    return { mintUrl: normalizeMintUrl(metadata.mint), unit: metadata.unit.toLowerCase(),
+      proofs: metadata.incompleteProofs.filter(proof => bySecret.has(proof.secret))
+        .map(proof => ({ ...proof, id: bySecret.get(proof.secret)!.id, amount: proof.amount.toString() })) };
+  }
+
   async receiveToken(token: string, checkpoint: TokenReceiveCheckpoint): Promise<WalletPocket> {
     const summary = this.inspectToken(token);
     const wallet = await this.wallet(summary.mintUrl, summary.unit);

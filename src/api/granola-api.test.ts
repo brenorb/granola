@@ -16,6 +16,7 @@ function fakeCashu() {
     createMintQuote: vi.fn<CashuPort["createMintQuote"]>(),
     checkAndMint: vi.fn<CashuPort["checkAndMint"]>(),
     inspectToken: vi.fn<CashuPort["inspectToken"]>(),
+    inspectTokenInputs: vi.fn<CashuPort["inspectTokenInputs"]>(),
     receiveToken: vi.fn<CashuPort["receiveToken"]>(),
     encodeToken: vi.fn<CashuPort["encodeToken"]>()
   } satisfies CashuPort;
