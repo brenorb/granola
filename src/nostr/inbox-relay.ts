@@ -1,4 +1,7 @@
-import { Relay, type EventTemplate } from "nostr-tools";
+import { type EventTemplate } from "nostr-tools";
+import { AbstractRelay } from "nostr-tools/abstract-relay";
+import { boundedWebSocketImplementation } from "./bounded-websocket.js";
+import { verifyBoundedEvent } from "./bounded-pool.js";
 import { withDeadline } from "../core/deadline.js";
 import { EventCollectionBudget, withinEventBudget } from "./event-budget.js";
 import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
@@ -62,8 +65,12 @@ function challengeFrom(template: EventTemplate): string {
   return values[0];
 }
 
-const defaultFactory: InboxRelayFactory = async (relay) =>
-  await Relay.connect(relay, { enableReconnect: false }) as InboxRelayConnection;
+const defaultFactory: InboxRelayFactory = async relay => {
+  const connection = new AbstractRelay(relay, { verifyEvent: verifyBoundedEvent,
+    websocketImplementation: boundedWebSocketImplementation(), enableReconnect: false });
+  await connection.connect();
+  return connection as InboxRelayConnection;
+};
 
 export class NostrToolsInboxRelayPort implements InboxRelayPort {
   private readonly infoCache = new Map<string, InboxRelayCapabilities>();

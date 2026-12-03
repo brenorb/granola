@@ -1,6 +1,6 @@
 import { publicRelayFailure } from "../core/public-error.js";
 import type { Filter } from "nostr-tools/filter";
-import { SimplePool } from "nostr-tools/pool";
+import { BoundedRelayPool } from "./bounded-pool.js";
 import { withDeadline } from "../core/deadline.js";
 import { EventCollectionBudget, withinEventBudget } from "./event-budget.js";
 import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
@@ -86,6 +86,7 @@ export function normalizePublicRelay(value: string): string {
 
 function validateRelays(relays: readonly string[]): string[] {
   if (relays.length === 0) throw new Error("At least one Nostr relay is required");
+  if (relays.length > 8) throw new ResourceLimitError();
   const normalized = relays.map(normalizePublicRelay);
   if (new Set(normalized).size !== normalized.length) {
     throw new Error("Nostr relay URLs must be unique");
@@ -102,7 +103,7 @@ export class RelayClient {
 
   constructor(options: RelayClientOptions = {}) {
     this.relays = validateRelays(options.relays ?? PUBLIC_RELAYS);
-    this.pool = options.pool ?? new SimplePool({ enableReconnect: false });
+    this.pool = options.pool ?? new BoundedRelayPool();
     this.maxWait = options.maxWait ?? 5_000;
   }
 
@@ -167,11 +168,11 @@ export class RelayClient {
     };
     return Promise.all(this.relays.map(async (relay): Promise<RelayReadback> => {
       try {
-        const events = await this.pool.querySync(
+        const events = uniqueEvents(await this.pool.querySync(
           [relay],
           filter as Record<string, unknown>,
           { maxWait: this.maxWait }
-        );
+        ));
         return { relay, found: events.some((candidate) => candidate.id === event.id) };
       } catch {
         return { relay, found: false };
