@@ -16,6 +16,7 @@ import type {
   TradeTranscriptJournal
 } from "../trade/session.js";
 import { TRADE_MESSAGE_TYPES } from "../trade/messages.js";
+import { makerSessionOwnsOrder } from "../trade/session.js";
 import { bothLegsSpent } from "../trade/coordinator-plan.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
 import type { StorageDriver } from "./wallet-repository.js";
@@ -2057,8 +2058,7 @@ export class TradeSessionRepository {
         (item) =>
           item.role === "maker" &&
           item.orderAddress === session.orderAddress &&
-          item.phase !== "filled" &&
-          item.phase !== "released"
+          makerSessionOwnsOrder(item)
       );
       if (competing !== undefined) {
         throw new Error("Order is already being taken by another trader");

@@ -296,6 +296,24 @@ function setWalletAppliedRefund(
 }
 
 describe("atomic swap coordinator action planning", () => {
+  it("releases an expired public reservation when no funds were committed", () => {
+    const current = session("maker", "refunding");
+    current.phase = "waiting_base_refund";
+    current.privateState.transcript.choreography.takerResponseRelays = ["wss://inbox.example"];
+    setCommittedPublication(current, "reserve", "88".repeat(32));
+    expect(nextCoordinatorAction(current, current.plan.reservationExpiresAt - 1).kind).toBe("none");
+    expect(nextCoordinatorAction(current, current.plan.reservationExpiresAt).kind).toBe("stage_order_release");
+    setCommittedPublication(current, "release", "89".repeat(32));
+    expect(nextCoordinatorAction(current, current.plan.reservationExpiresAt + 1).kind).toBe("none");
+  });
+
+  it("repairs a legacy frozen maker with an unresolved public reservation", () => {
+    const current = session("maker", "failed");
+    current.phase = "frozen";
+    current.reserveProjectionId = "88".repeat(32);
+    expect(nextCoordinatorAction(current, current.plan.reservationExpiresAt).kind).toBe("enter_recovery");
+  });
+
   it("abandons expired setup before attempting relay initialization", () => {
     const current = session("maker", "awaiting_base_lock");
     current.privateState.inbox.status = "unregistered";

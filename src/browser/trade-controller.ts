@@ -269,7 +269,7 @@ export class BrowserTradeController {
     let actions = 0;
     let idlePolls = 0;
     while (current.phase !== "filled") {
-      if (current.phase === "frozen" || current.phase === "released") {
+      if ((current.phase === "frozen" && !current.recoveryRequired) || current.phase === "released") {
         throw new Error(`Trade stopped in terminal phase ${current.phase}`);
       }
       if (actions >= 200) {
@@ -333,12 +333,7 @@ export class BrowserTradeController {
   private makerSettlementWinners(trades: PublicTradeView[]): Set<string> {
     const winners = new Map<string, PublicTradeView>();
     for (const trade of trades) {
-      if (
-        trade.role !== "maker" ||
-        trade.phase === "filled" ||
-        trade.phase === "frozen" ||
-        trade.phase === "released"
-      ) continue;
+      if (trade.role !== "maker" || !this.isActive(trade)) continue;
       const current = winners.get(trade.orderAddress);
       if (
         current === undefined ||
@@ -357,7 +352,7 @@ export class BrowserTradeController {
   private isActive(trade: PublicTradeView): boolean {
     return (
       trade.phase !== "filled" &&
-      trade.phase !== "frozen" &&
+      (trade.phase !== "frozen" || trade.recoveryRequired === true) &&
       trade.phase !== "released"
     );
   }

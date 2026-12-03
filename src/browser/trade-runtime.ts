@@ -1,5 +1,6 @@
 import { withSharedLock } from "../core/lock.js";
 import { createOrderResponse } from "../trade/order-response.js";
+import { makerSessionOwnsOrder } from "../trade/session.js";
 import type { VerifiedInitialReserveProposal } from "../trade/messages.js";
 import {
   finalizeEvent,
@@ -223,7 +224,7 @@ export async function createBrowserTradeRuntime(
     if (!current) return;
     const busy = (await sessions.list()).some(session => session.role === "maker" &&
       session.orderAddress === proposal.message.order_address && session.sessionId !== proposal.message.session_id &&
-      !["filled", "released"].includes(session.phase));
+      makerSessionOwnsOrder(session));
     const changed = current.publication.projection.id !== proposal.message.order_projection_id ||
       current.publication.state.status !== "open";
     if (!busy && !changed) return;

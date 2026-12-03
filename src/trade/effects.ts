@@ -658,7 +658,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
         if (
           session.role === "maker" &&
           (session.privateState.legs[slotLeg(session, "base")].token !== null ||
-            next.privateState.recoveryOperation !== undefined)
+            next.privateState.recoveryOperation !== undefined || session.reserveProjectionId !== null)
         ) {
           next.phase = "waiting_base_refund";
         } else if (

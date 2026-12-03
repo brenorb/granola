@@ -429,6 +429,22 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
+  it.each([false, true])("releases frozen maker admission only when no locks remain (locked=%s)", async locked => {
+    const driver = new MemoryStorageDriver();
+    const repository = new TradeSessionRepository(driver);
+    const failed = await revisionZeroTaker();
+    failed.role = "maker";
+    failed.phase = "frozen";
+    failed.privateState.transcript.choreography.phase = "failed";
+    if (locked) failed.privateState.legs.base.token = "cashuBoffline-marker";
+    await repository.createMakerForOrder(failed);
+    expect(publicTradeView(failed).recoveryRequired === true).toBe(locked);
+    const fresh = await revisionZeroTaker("13".repeat(32));
+    fresh.role = "maker";
+    if (locked) await expect(repository.createMakerForOrder(fresh)).rejects.toThrow("already being taken");
+    else await expect(new TradeSessionRepository(driver).createMakerForOrder(fresh)).resolves.toMatchObject({ sessionId: fresh.sessionId });
+  });
+
   it("pins the original order expiry and rejects a recovery window beyond it", async () => {
     const repository = new TradeSessionRepository(new MemoryStorageDriver());
     const initial = await revisionZeroTaker();

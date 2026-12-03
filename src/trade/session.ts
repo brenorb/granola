@@ -1,5 +1,6 @@
 import { getPublicKey } from "nostr-tools/pure";
 import { bothLegsSpent } from "./coordinator-plan.js";
+import { slotLeg } from "./model.js";
 
 import type { PreparedTradeOperation } from "../cashu/trade-client.js";
 import type { ExpectedHtlcLock } from "../cashu/htlc.js";
@@ -256,7 +257,31 @@ export type PublicTradeView = Omit<
 > & {
   evidence: PublicTradeEvidence;
   protocol: PublicTradeProtocolTrace;
+  recoveryRequired?: true;
 };
+
+/** An abandoned negotiation owns no allocation once all possible inputs are released. */
+export function noFundsCommitted(session: TradeSession): boolean {
+  return session.privateState.legs.base.token === null && session.privateState.legs.quote.token === null &&
+    (session.privateState.cashuOperation === null || session.privateState.cashuOperation.status === "wallet_applied") &&
+    (session.privateState.recoveryOperation === undefined || session.privateState.recoveryOperation.cancelled ||
+      session.privateState.recoveryOperation.operation.status === "wallet_applied");
+}
+
+export function makerSessionOwnsOrder(session: TradeSession): boolean {
+  if (session.role !== "maker" || session.phase === "filled" || session.phase === "released") return false;
+  return !(session.phase === "frozen" && session.reserveProjectionId === null && noFundsCommitted(session));
+}
+
+export function requiresFrozenRecovery(session: TradeSession): boolean {
+  if (session.phase !== "frozen") return false;
+  const operation = session.privateState.cashuOperation;
+  const retained = session.privateState.recoveryOperation;
+  return (operation !== null && operation.status !== "wallet_applied") ||
+    (retained !== undefined && !retained.cancelled && retained.operation.status !== "wallet_applied") ||
+    session.privateState.legs[slotLeg(session, session.role === "maker" ? "base" : "quote")].token !== null ||
+    (session.role === "maker" && session.reserveProjectionId !== null);
+}
 
 function privateKeyBytes(value: string): Uint8Array | null {
   if (!/^[0-9a-f]{64}$/.test(value)) return null;
@@ -284,6 +309,7 @@ export function publicTradeView(session: TradeSession): PublicTradeView {
     ? participants.takerSessionPubkey ?? null
     : participants.makerSessionPubkey ?? participants.makerOrderPubkey;
   return structuredClone({
+    ...(requiresFrozenRecovery(session) ? { recoveryRequired: true as const } : {}),
     revision: session.revision,
     sessionId: session.sessionId,
     reservationId: session.reservationId,

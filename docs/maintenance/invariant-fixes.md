@@ -16,7 +16,7 @@ evidence; a passing suite alone does not close an item.
 | I08 | Fixed | Rejected startup promises clear; relay probes retry independently. Runtime retry regression. |
 | I09 | Fixed | Mandatory NUT-12 preflight on both mints and mandatory per-proof DLEQ verification. Regressions reject arbitrary signatures with UNSPENT, missing capabilities and invalid/missing DLEQ; positive fixtures carry genuine offline signatures. |
 | I10 | Fixed | Explicit admission/redemption validation separates active output issuance from old input redemption. Rotation regression covers claim/refund preparation, spend observation, and rejection of new inactive-keyset admission. |
-| I11 | Open | Release no-funds terminal maker ownership. |
+| I11 | Fixed | Shared maker ownership predicate releases only no-funds frozen attempts; admission and busy responses agree. Reload regressions accept a fresh taker after no-funds failure and reject one while a lock remains. |
 | I12 | Open | Cross-context coordination without native Web Locks. |
 | I13 | Open | Enforce SDK/repository mutation ownership. Import requests now serialize internally; other mutation paths still need review. |
 | I14 | Fixed | One semantic validator guards wallet load/save/views; pocket and global proof identities are canonical/unique. Exact duplicates are idempotent; changed data/cross-pocket collisions reject. Storage and domain regressions cover each boundary. |

@@ -1190,6 +1190,15 @@ describe("GranolaCoordinatorEffects", () => {
     expect(cashu.completeOutgoingLock).not.toHaveBeenCalled();
   });
 
+  it("keeps a no-funds maker active until its public reservation can be released", async () => {
+    const { effects } = harness();
+    const current = baseSession();
+    current.privateState.legs.base.token = null;
+    const recovered = await effects.applyLocal({ session: current, action: { kind: "enter_recovery" }, now: NOW });
+    expect(recovered.phase).toBe("waiting_base_refund");
+    expect(recovered.privateState.transcript.choreography.phase).toBe("refunding");
+  });
+
   it("gates new inbox setup on relay readiness while leaving local recovery independent", async () => {
     const { effects } = harness();
     const ensureRelayReady = vi.fn(async () => { throw new Error("Synthetic relay outage"); });

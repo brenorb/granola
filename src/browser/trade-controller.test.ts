@@ -429,6 +429,16 @@ describe("BrowserTradeController", () => {
     controller.stop();
   });
 
+  it("resumes a legacy frozen journal that still owns recovery obligations", async () => {
+    const frozen = { ...view(), role: "maker" as const, phase: "frozen" as const, recoveryRequired: true as const };
+    const { controller, api } = setup({ trades: [frozen] });
+    api.getTrade.mockResolvedValue(frozen);
+    api.advanceTrade.mockResolvedValue({ ...view(1), phase: "released" });
+    await controller.resume();
+    await vi.waitFor(() => expect(api.advanceTrade).toHaveBeenCalledOnce());
+    controller.stop();
+  });
+
   it("automatically resumes a stalled taker settlement from its durable phase", async () => {
     const stalled = {
       ...view(),

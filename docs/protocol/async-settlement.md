@@ -152,6 +152,19 @@ keys separately from registration; no key material is included in diagnostics.
 
 ## Stale and competing proposals
 
+A frozen maker attempt without a reserve head, locked tokens, or an active mint
+operation releases its local order allocation. A retained recovery operation
+must first be cancelled with its never-submitted inputs released. Both maker
+admission and encrypted busy responses use this ownership rule; a frozen attempt
+with possible financial obligations continues to block a competing taker.
+If a signed public reserve already exists, the no-funds maker stays active until
+reservation expiry and publishes its exact release successor. No refund receipt
+is fabricated for an attempt that never committed funds.
+Legacy frozen journals with a remaining local lock, mint operation, or maker
+reservation are marked as requiring recovery in the private profile's public
+view and resumed through the same coordinator; the frozen label cannot hide
+those obligations from the browser runner.
+
 The maker validates its persisted signed head locally before mint preflight; an
 unavailable public book does not delay that check. The storage reservation lock
 still chooses one active maker session per order. Rejected competing or stale

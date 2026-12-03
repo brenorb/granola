@@ -1,5 +1,6 @@
 import { slotLeg } from "./model.js";
 import type { TradeSession } from "./session.js";
+import { noFundsCommitted, requiresFrozenRecovery } from "./session.js";
 
 export type CoordinatorAction =
   | { kind: "complete_settlement" }
@@ -281,7 +282,17 @@ export function nextCoordinatorAction(
   const cashu = session.privateState.cashuOperation;
   const publication = session.pendingOrderPublication;
   if (cashu?.status === "completed") return { kind: "reconcile_wallet" };
+  if (requiresFrozenRecovery(session)) return { kind: "enter_recovery" };
   const recovering = session.privateState.transcript.choreography.phase === "refunding";
+  if (recovering && session.role === "maker" && session.reserveProjectionId !== null && noFundsCommitted(session)) {
+    if (exactCommittedRelease(session)) return { kind: "none" };
+    if (now < session.plan.reservationExpiresAt) return { kind: "none" };
+    if (publication?.operation === "release") return { kind: publication.status === "staged"
+      ? "publish_order_projection" : "commit_order_publication" };
+    if (publication !== null && !usesDirectRouting(session)) return { kind: publication.status === "committed"
+      ? "clear_order_publication" : publication.status === "staged" ? "publish_order_projection" : "commit_order_publication" };
+    return { kind: "stage_order_release" };
+  }
   if (session.phase === "frozen" && terminal(session)) return { kind: "none" };
   const deferred = session.privateState.recoveryOperation;
   const pendingRecovery = deferred !== undefined && !deferred.cancelled &&
