@@ -10,7 +10,7 @@ import {
   type InboxRelayPort,
   type VerifiedInboxLiveProbeResult
 } from "./inbox.js";
-import { LIVE_INBOX_RETENTION, NostrTradeTransport } from "./trade-transport.js";
+import { INBOX_PROBE_RETENTION, LIVE_INBOX_RETENTION, NostrTradeTransport } from "./trade-transport.js";
 
 const key = (last: number): Uint8Array => {
   const value = new Uint8Array(32);
@@ -108,6 +108,32 @@ function finalizeGift(recipient: string): NostrEvent {
 }
 
 describe("Nostr trade transport", () => {
+  it("bounds attested relay-probe retention and reclaims expired evidence before admitting another route", async () => {
+    const port = new MemoryInboxPort();
+    let currentTime = now;
+    const make = async (index: number, checkedAt: number) => {
+      const relay = `wss://retained-probe-${index}.example`;
+      const recipientKey = key(10);
+      return probeInboxRelayLive({ relay, inboxList: createInboxList([relay], recipientKey, checkedAt),
+        wrapper: finalizeEvent({ kind: 1059, created_at: checkedAt - 30,
+          tags: [["p", getPublicKey(recipientKey)], ["expiration", String(checkedAt + 3600)]], content: "synthetic-retained-probe"
+        }, key(9)), recipientProtocolSecretKey: recipientKey, senderProtocolSecretKey: key(11),
+        otherProtocolSecretKey: key(12), port, now: checkedAt });
+    };
+    const evidence = await Promise.all(Array.from({ length: INBOX_PROBE_RETENTION + 1 }, (_, index) => make(index, now)));
+    expect(() => new NostrTradeTransport(port, discovery, inboxes, () => currentTime, evidence)).toThrow("Resource limit");
+    const transport = new NostrTradeTransport(port, discovery, inboxes, () => currentTime, evidence.slice(0, INBOX_PROBE_RETENTION));
+    transport.recordProbe(evidence[0]!); // Exact evidence refresh needs no new slot.
+    expect(() => transport.recordProbe(evidence[INBOX_PROBE_RETENTION]!)).toThrow("Resource limit");
+    currentTime += 86_401;
+    const fresh = await make(INBOX_PROBE_RETENTION, currentTime);
+    transport.recordProbe(fresh);
+    const gift = finalizeEvent({ kind: 1059, created_at: currentTime,
+      tags: [["p", getPublicKey(key(10))], ["expiration", String(currentTime + 3600)]], content: "synthetic-fresh-route"
+    }, key(9));
+    expect((await transport.send(gift, [fresh.relay], key(11)))[0]?.ok).toBe(true);
+  });
+
   it("forces a full relay backfill on per-recipient overflow instead of discarding the oldest message", async () => {
     const port = new MemoryInboxPort();
     const transport = new NostrTradeTransport(port, discovery, inboxes, () => now, probeEvidence());

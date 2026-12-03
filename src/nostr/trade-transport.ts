@@ -1,5 +1,6 @@
 import { getPublicKey, verifyEvent } from "nostr-tools";
 import { eventBytes } from "./event-budget.js";
+import { ResourceLimitError } from "../core/resource-limits.js";
 
 import type { NostrEvent } from "../order/events.js";
 import {
@@ -29,6 +30,7 @@ export interface DiscoveredTradeInbox {
 
 const LIVE_INBOX_BUFFER_LIMIT = 64;
 export const LIVE_INBOX_RETENTION = Object.freeze({ recipients: 64, events: 512, bytes: 2 * 1024 * 1024 });
+export const INBOX_PROBE_RETENTION = 32;
 interface BufferedInbox { events: NostrEvent[]; bytes: number; backfill: boolean }
 
 export class NostrTradeTransport {
@@ -46,6 +48,7 @@ export class NostrTradeTransport {
     private readonly now: () => number = () => Math.floor(Date.now() / 1_000),
     probeEvidence: readonly VerifiedInboxLiveProbeResult[] = []
   ) {
+    if (probeEvidence.length > INBOX_PROBE_RETENTION) throw new ResourceLimitError();
     this.discoveryRelays = Object.freeze(normalizeDiscoveryRelays(discoveryRelays));
     this.inboxRelays = Object.freeze(normalizeInboxListRelays(inboxRelays));
     const entries = probeEvidence.map((evidence) => {
@@ -77,6 +80,13 @@ export class NostrTradeTransport {
       throw new Error("Inbox relay live probe evidence is invalid");
     }
     const previous = this.probeEvidence.get(relay);
+    if (!previous && this.probeEvidence.size >= INBOX_PROBE_RETENTION) {
+      const now = this.now();
+      for (const [url, stored] of this.probeEvidence) {
+        if (now - stored.checkedAt > 86_400) this.probeEvidence.delete(url);
+      }
+      if (this.probeEvidence.size >= INBOX_PROBE_RETENTION) throw new ResourceLimitError();
+    }
     if (!previous || evidence.checkedAt >= previous.checkedAt) this.probeEvidence.set(relay, evidence);
   }
 

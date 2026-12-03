@@ -130,6 +130,12 @@ reply wrappers and compatibility serialization have pre-validation work gates.
 Tests cover both outbox quotas, direct admission races, acknowledgements releasing
 reserved capacity, oversized refusal and existing/legacy order-key access.
 
+Attested inbox-relay probe evidence is capped at 32 routes. Existing-route refresh
+uses its slot; a full cache first reclaims evidence older than its 24-hour validity
+window and otherwise refuses another route. An offline authenticated-probe
+regression covers constructor admission, refresh, refusal and an expired-slot
+replacement that successfully publishes through the newly verified route.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,
