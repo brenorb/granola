@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { PublicOrderPublication } from "../api/order-api.js";
-import { renderPendingPublications } from "./order-outbox.js";
+import { publicationFeedback, renderPendingPublications } from "./order-outbox.js";
 
 const pending: PublicOrderPublication = {
   orderId: "11111111-1111-4111-8111-111111111111",
@@ -15,6 +15,16 @@ const pending: PublicOrderPublication = {
 };
 
 describe("pending order publications", () => {
+  it.each(["staged", "acknowledged", "committed"] as const)("requires ACK evidence before labeling %s as published", status => {
+    const noAck = publicationFeedback({ status, receipts: [{ relay: "wss://one.example", ok: false, message: "offline" }] });
+    expect(noAck.title).toBe("Order saved for retry");
+    expect(noAck.message).toContain("publication is pending");
+    expect(noAck.message).not.toContain("published");
+    const withAck = publicationFeedback({ status, receipts: pending.receipts }, "Cancellation");
+    expect(withAck.title).toBe(status === "staged" ? "Cancellation saved for retry" : "Cancellation published");
+    if (status !== "staged") expect(withAck.message).toBe("Cancellation published with 1 relay acknowledgements");
+  });
+
   it("renders an actionable, secret-free retry without hiding partial success", () => {
     const root = document.createElement("section");
     const retry = vi.fn();

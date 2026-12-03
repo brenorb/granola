@@ -28,7 +28,7 @@ import { renderDashboard, renderWalletSummary } from "./ui/dashboard.js";
 import { formatUnitAmount } from "./ui/format.js";
 import { renderMintActions, type QuickMintRequest } from "./ui/mint-actions.js";
 import { renderOrderBook } from "./ui/orderbook.js";
-import { renderPendingPublications } from "./ui/order-outbox.js";
+import { publicationFeedback, renderPendingPublications } from "./ui/order-outbox.js";
 import { renderTrades } from "./ui/trades.js";
 import { endButtonFeedback, withButtonFeedback } from "./ui/button-feedback.js";
 import {
@@ -321,8 +321,9 @@ function retryPendingPublication(orderId: string, button?: HTMLButtonElement): v
         refreshPendingPublications(),
         syncMakerInboxes()
       ]);
-      log(`Republished exact order projection ${publication.orderId.slice(0, 8)}…`);
-      report("Pending signed projection received a relay acknowledgement");
+      const feedback = publicationFeedback(publication);
+      log(`${feedback.title} ${publication.orderId.slice(0, 8)}…`);
+      report(feedback.message);
     })
     .catch(async (error: unknown) => {
       await refreshPendingPublications();
@@ -339,14 +340,15 @@ function cancelOrderFromBook(order: OrderRecord, button?: HTMLButtonElement): vo
   const request = button
     ? withButtonFeedback(button, "Canceling…", task)
     : task();
-  void request.then(async () => {
+  void request.then(async (publication) => {
     await Promise.all([
       refreshOrderBook(),
       refreshPendingPublications(),
       syncMakerInboxes()
     ]);
-    log(`Canceled order ${order.state.order_id.slice(0, 8)}…`);
-    report("Canceled order projection received a relay acknowledgement");
+    const feedback = publicationFeedback(publication, "Cancellation");
+    log(`${feedback.title} ${order.state.order_id.slice(0, 8)}…`);
+    report(feedback.message);
   }).catch((error: unknown) => report(messageOf(error), true));
 }
 
@@ -645,17 +647,17 @@ orderForm.addEventListener("submit", (event) => {
       execution: "all_or_none"
     };
     const publication = await granola.publishOrder(input);
-    const acknowledgements = publication.receipts.filter((receipt) => receipt.ok).length;
-    trace("Order", "Public order published", [
+    const feedback = publicationFeedback(publication);
+    trace("Order", feedback.title, [
       { label: "side", value: side },
       shortIdentifier(publication.orderId),
       shortIdentifier(publication.projectionId),
       { label: "revision", value: publication.revision },
       publicNpub("order npub", publication.makerPubkey),
-      { label: "relay acks", value: String(acknowledgements) }
+      { label: "relay acks", value: String(feedback.acknowledgements) }
     ]);
     await Promise.all([refreshOrderBook(), refreshPendingPublications()]);
-    report(`Order published with ${acknowledgements} relay acknowledgements`);
+    report(feedback.message);
   }).catch(async (error: unknown) => {
     await refreshPendingPublications();
     report(messageOf(error), true);

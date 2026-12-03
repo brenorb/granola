@@ -29,7 +29,7 @@ evidence; a passing suite alone does not close an item.
 | I21 | Fixed | Trade API and both session factories admit a current partially-filled projection with positive unreserved remainder. Strict revision, amount, partial execution, minimum and dust guards remain; paired maker/taker regressions exercise a subsequent fill. |
 | I22 | Fixed | Protocol v1 explicitly admits SAT/USD only at order, market-ID, API, session factory, wire terms and storage boundaries. Unsupported base/quote scales reject before satoshi arithmetic; domain, API and wire regressions. Generic wallet imports remain independent of trade support. |
 | I23 | Open | Final exact-term authorization. |
-| I24 | Open | Publication labels reflect ACK evidence. |
+| I24 | Fixed | Initial publication, retry and cancellation use shared feedback requiring non-staged status plus a positive relay ACK before saying published. Zero-ACK/staged regressions show a local-save/pending message. |
 | I25 | Open | State-aware profile deletion and recoverable backups. Pending imports already block wallet clearing. |
 | I26 | Fixed | Admission reads wallet/reservations under the shared operation lock and excludes all allocated secrets. Spendability requires fresh, exact NUT-07 UNSPENT evidence; new outgoing submissions recheck their selected inputs after restore. Regressions cover both admission roles, spent/pending/missing/mismatched states and an intervening external spend. |
 | I27 | Open | Outgoing/receiving envelope capacity agreement before exposure. |

@@ -1,4 +1,18 @@
-import type { PublicOrderPublication } from "../api/order-api.js";
+import type { OrderPublicationProgress, PublicOrderPublication } from "../api/order-api.js";
+
+export function publicationFeedback(
+  publication: Pick<OrderPublicationProgress, "status" | "receipts">,
+  label = "Order"
+): { title: string; message: string; acknowledgements: number } {
+  const acknowledgements = publication.receipts.filter(receipt => receipt.ok).length;
+  const acknowledged = publication.status !== "staged" && acknowledgements > 0;
+  return {
+    title: acknowledged ? `${label} published` : `${label} saved for retry`,
+    message: acknowledged ? `${label} published with ${acknowledgements} relay acknowledgements`
+      : `${label} saved locally; relay publication is pending. Retry from Pending relay publication.`,
+    acknowledgements
+  };
+}
 
 function element<K extends keyof HTMLElementTagNameMap>(
   name: K,
