@@ -308,6 +308,13 @@ export function publicTradeView(session: TradeSession): PublicTradeView {
   const counterpartyNostrPubkey = session.role === "maker"
     ? participants.takerSessionPubkey ?? null
     : participants.makerSessionPubkey ?? participants.makerOrderPubkey;
+  const pending = session.pendingOrderPublication;
+  const publicLeg = (leg: TradeLegEvidence): TradeLegEvidence => ({
+    tokenCommitment: leg.tokenCommitment, validationCommitment: leg.validationCommitment,
+    keysetId: leg.keysetId, proofCount: leg.proofCount, fee: leg.fee, mintState: leg.mintState,
+    observedAt: leg.observedAt, spendCommitment: leg.spendCommitment,
+    claimOperationCommitment: leg.claimOperationCommitment, refundOperationCommitment: leg.refundOperationCommitment
+  });
   return structuredClone({
     ...(requiresFrozenRecovery(session) ? { recoveryRequired: true as const } : {}),
     revision: session.revision,
@@ -324,11 +331,34 @@ export function publicTradeView(session: TradeSession): PublicTradeView {
     reserveProjectionRevision: session.reserveProjectionRevision,
     fillProjectionId: session.fillProjectionId,
     fillProjectionRevision: session.fillProjectionRevision,
-    pendingOrderPublication: session.pendingOrderPublication,
+    pendingOrderPublication: pending === null ? null : {
+      operation: pending.operation, orderId: pending.orderId,
+      status: pending.status, stagedAt: pending.stagedAt,
+      acknowledgedAt: pending.acknowledgedAt, committedAt: pending.committedAt,
+      projection: {
+        id: pending.projection.id, pubkey: pending.projection.pubkey, sig: pending.projection.sig,
+        kind: pending.projection.kind, created_at: pending.projection.created_at,
+        content: pending.projection.content, tags: pending.projection.tags.map(tag => [...tag])
+      },
+      receipts: pending.receipts.map(receipt => ({ relay: receipt.relay, ok: receipt.ok,
+        message: receipt.ok ? "Relay acknowledged event" : "Relay did not acknowledge event" }))
+    },
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
-    terms: session.terms,
-    plan: session.plan,
+    terms: {
+      ...(session.terms.makerSide === undefined ? {} : { makerSide: session.terms.makerSide }),
+      baseMint: session.terms.baseMint, baseUnit: session.terms.baseUnit,
+      baseKeyset: session.terms.baseKeyset, baseAmount: session.terms.baseAmount,
+      quoteMint: session.terms.quoteMint, quoteUnit: session.terms.quoteUnit,
+      quoteKeyset: session.terms.quoteKeyset, quoteAmount: session.terms.quoteAmount,
+      priceCentsPerBtc: session.terms.priceCentsPerBtc
+    },
+    plan: {
+      anchor: session.plan.anchor, shortLocktime: session.plan.shortLocktime,
+      makerClaimCutoff: session.plan.makerClaimCutoff, longLocktime: session.plan.longLocktime,
+      takerClaimCutoff: session.plan.takerClaimCutoff, reservationExpiresAt: session.plan.reservationExpiresAt,
+      refundGuardSeconds: session.plan.refundGuardSeconds
+    },
     protocol: {
       localNostrPubkey: localPubkey,
       orderAuthorityPubkey: session.evidence.makerPubkey,
@@ -351,8 +381,8 @@ export function publicTradeView(session: TradeSession): PublicTradeView {
     },
     evidence: {
       makerPubkey: session.evidence.makerPubkey,
-      commitments: session.evidence.commitments,
-      mintStates: session.evidence.mintStates,
+      commitments: [...session.evidence.commitments],
+      mintStates: [...session.evidence.mintStates],
       reserveProjectionId: session.evidence.reserveProjectionId,
       reserveProjectionRevision: session.evidence.reserveProjectionRevision,
       fillProjectionId: session.evidence.fillProjectionId,
@@ -362,7 +392,7 @@ export function publicTradeView(session: TradeSession): PublicTradeView {
         takerCommitment: session.evidence.reservation.takerCommitment,
         abortSealId: session.evidence.reservation.abortSeal?.id ?? null
       },
-      legs: session.evidence.legs
+      legs: { base: publicLeg(session.evidence.legs.base), quote: publicLeg(session.evidence.legs.quote) }
     }
   });
 }

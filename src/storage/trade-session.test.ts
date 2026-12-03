@@ -1601,27 +1601,26 @@ describe("trade session v2 repository", () => {
     }
   });
 
-  it.skip("rejects unknown root and nested fields and never projects unknown secrets", async () => {
-    const rootExtra = structuredClone(session) as TradeSession & {
-      leakedPrivateKey: string;
-    };
-    rootExtra.leakedPrivateKey = "ab".repeat(32);
-    const nestedExtra = structuredClone(session);
-    (nestedExtra.terms as TradeSession["terms"] & { bearerToken: string }).bearerToken =
-      "cashuBsecret";
-
-    for (const corrupt of [rootExtra, nestedExtra]) {
-      const driver = new MemoryStorageDriver();
-      await driver.set("granola.trade-sessions.v2", [corrupt]);
-      await expect(new TradeSessionRepository(driver).list())
-        .rejects.toThrow(/unknown fields/i);
-    }
-
-    const tainted = structuredClone(session) as TradeSession & {
-      leakedPrivateKey: string;
-    };
-    tainted.leakedPrivateKey = "cd".repeat(32);
-    expect(JSON.stringify(publicTradeView(tainted))).not.toContain(tainted.leakedPrivateKey);
+  it("keeps retained legacy extension fields and receipt details out of the public trade view", async () => {
+    const sentinel = "synthetic-private-extension-sentinel";
+    const tainted = structuredClone(session);
+    Object.assign(tainted, { privateExtension: sentinel });
+    Object.assign(tainted.terms, { bearerToken: sentinel });
+    Object.assign(tainted.plan, { privateExtension: sentinel });
+    tainted.pendingOrderPublication!.receipts[0]!.message = sentinel;
+    const driver = new MemoryStorageDriver();
+    await driver.set("granola.trade-sessions.v2", [tainted]);
+    const restored = (await new TradeSessionRepository(driver).get(tainted.sessionId))!;
+    expect(JSON.stringify(publicTradeView(restored))).not.toContain(sentinel);
+    // The projection boundary also defends direct callers with tainted nested
+    // values, even where the durable semantic validator would reject them.
+    Object.assign(restored.pendingOrderPublication!, { privateExtension: sentinel });
+    Object.assign(restored.pendingOrderPublication!.projection, { privateExtension: sentinel });
+    Object.assign(restored.evidence.legs.base, { privateExtension: sentinel });
+    const view = publicTradeView(restored);
+    expect(JSON.stringify(view)).not.toContain(sentinel);
+    expect(view.terms.baseAmount).toBe(restored.terms.baseAmount);
+    expect(view.pendingOrderPublication?.projection.id).toBe(restored.pendingOrderPublication!.projection.id);
   });
 
   it("rejects monotonic CAS regressions, skipped phases, and an unevidenced fill", async () => {

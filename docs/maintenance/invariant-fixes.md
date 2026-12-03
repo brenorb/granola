@@ -151,6 +151,14 @@ now requires a quorum on the same acknowledged relays and readbacks no older tha
 the staged signed event. Independent split-quorum and stale-evidence regressions
 are active; historical two-target registration remains readable.
 
+The skipped privacy test exposed whole-object copying in the public trade view.
+Public terms, deadlines, projection metadata and leg evidence now select their
+approved fields explicitly; receipt messages use static acknowledgement text.
+Unknown fields in legacy private roots/terms/plans remain recoverable without
+escaping through the public view. The active regression covers encrypted migration
+and direct projection of tainted nested metadata while preserving public IDs and
+financial amounts.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,
