@@ -321,14 +321,16 @@ export class TradeApi {
         quoteMintNow: currentTime
       }
     });
-    await this.verifyFunding(
-      session,
-      takerFundingLeg(order.state.side),
-      selectedMarket
-    );
-    const persisted = await this.sessions.createTakerForRequest(intent, session);
-    this.assertBoundTaker(persisted, intent);
-    return publicTradeView(persisted);
+    return this.runFundingExclusive(async () => {
+      await this.verifyFunding(
+        session,
+        takerFundingLeg(order.state.side),
+        selectedMarket
+      );
+      const persisted = await this.sessions.createTakerForRequest(intent, session);
+      this.assertBoundTaker(persisted, intent);
+      return publicTradeView(persisted);
+    });
   }
 
   async acceptReserveProposal(
@@ -359,14 +361,16 @@ export class TradeApi {
         quoteMintNow: currentTime
       }
     });
-    await this.verifyFunding(
-      session,
-      makerOfferedLeg(order.state.side),
-      selectedMarket
-    );
-    const persisted = await this.sessions.createMakerForOrder(session);
-    this.assertBoundMaker(persisted, proposal);
-    return publicTradeView(persisted);
+    return this.runFundingExclusive(async () => {
+      await this.verifyFunding(
+        session,
+        makerOfferedLeg(order.state.side),
+        selectedMarket
+      );
+      const persisted = await this.sessions.createMakerForOrder(session);
+      this.assertBoundMaker(persisted, proposal);
+      return publicTradeView(persisted);
+    });
   }
 
   private currentTime(): number {
@@ -387,19 +391,17 @@ export class TradeApi {
     if (funding.keyset !== marketKeyset) {
       throw new Error(`Session ${fundingLeg} keyset changed after exact mint preflight`);
     }
-    await this.runFundingExclusive(async () => {
-      const [wallet, reservations] = await Promise.all([this.wallets.load(), this.reservations.load()]);
-      // Keep the exact-pocket diagnostic while excluding every durable allocation.
-      exactPocket(wallet, funding.mintUrl, funding.unit, fundingLeg);
-      const pocket = unreservedPocket(
-        wallet,
-        reservations,
-        funding.mintUrl,
-        funding.unit
-      );
-      const spendability = await this.spendability.inspectTradeSpendability(pocket);
-      assertFunding(pocket, spendability, funding.amount, fundingLeg);
-    });
+    const [wallet, reservations] = await Promise.all([this.wallets.load(), this.reservations.load()]);
+    // Keep the exact-pocket diagnostic while excluding every durable allocation.
+    exactPocket(wallet, funding.mintUrl, funding.unit, fundingLeg);
+    const pocket = unreservedPocket(
+      wallet,
+      reservations,
+      funding.mintUrl,
+      funding.unit
+    );
+    const spendability = await this.spendability.inspectTradeSpendability(pocket);
+    assertFunding(pocket, spendability, funding.amount, fundingLeg);
   }
 
   private assertBoundTaker(

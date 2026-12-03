@@ -430,6 +430,23 @@ describe("trade start API", () => {
     expect(() => options({ market: { ...market, baseUnit: "msat" } })).toThrow("SAT/USD trades only");
   });
 
+  it("holds the funding operation lock until the admitted session is durable", async () => {
+    let held = false;
+    const fixture = options({ runFundingExclusive: async action => {
+      expect(held).toBe(false);
+      held = true;
+      try { return await action(); } finally { held = false; }
+    } });
+    const persist = fixture.sessions.createTakerForRequest.getMockImplementation()!;
+    fixture.sessions.createTakerForRequest.mockImplementation(async (...args) => {
+      expect(held).toBe(true);
+      return persist(...args);
+    });
+    await fixture.api.takeOrder({ requestId, address: order().address, expectedProjectionId: order().eventId,
+      expectedRevision: "0", fillBaseAmount: "1000" });
+    expect(held).toBe(false);
+  });
+
   it("starts a taker session only after exact market preflight and quote balance", async () => {
     let selectedMarket: SessionMarketSelection | undefined;
     const capturingFactory: TradeSessionFactoryPort = {
