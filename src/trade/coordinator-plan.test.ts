@@ -486,6 +486,7 @@ describe("atomic swap coordinator action planning", () => {
   it("validates and commits one durable incoming message before new work", () => {
     const current = session("taker", "awaiting_reserve_accept");
     current.privateState.pendingIncoming = {
+      message: { expires_at: 1_800_000_300 },
       validation: { status: "unvalidated", checkedAt: null, error: null }
     } as TradeSession["privateState"]["pendingIncoming"];
     expect(nextCoordinatorAction(current, 1_800_000_100).kind)

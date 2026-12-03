@@ -356,6 +356,17 @@ describe("CashuTradeClient durable outgoing locks", () => {
 });
 
 describe("incoming lock validation and settlement", () => {
+  it("refreshes a shared scheduling clock from fresh mint evidence after an offline reset", async () => {
+    const h = harness(createHtlcMaterial().hash);
+    const clock = nonRegressingUnixClock(() => 1000, () => 0);
+    const client = new CashuTradeClient(h.dependencies, clock);
+    vi.mocked(h.dependencies.sampleMintClock).mockImplementation(mint => offlineMintClock(mint, 2261));
+    expect(await client.refreshClock(mintUrl)).toBe(2262);
+    expect(clock()).toBe(2262);
+    vi.mocked(h.dependencies.sampleMintClock).mockImplementation(mint => offlineMintClock(mint + "/wrong", 3000));
+    await expect(client.refreshClock(mintUrl)).rejects.toThrow("another mint");
+    expect(clock()).toBe(2262);
+  });
   it.each(["claim", "outgoing-lock"] as const)("rejects a fresh %s submission after an offline clock reset using the mint's actual clock", async kind => {
     const material = createHtlcMaterial();
     const h = harness(material.hash);

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { nonRegressingUnixClock } from "../core/clock.js";
+import { TradeRecoveryPendingError } from "./model.js";
 
 import type { CoordinatorAction } from "./coordinator-plan.js";
 import {
@@ -217,6 +218,7 @@ function port(
   overrides: Partial<CoordinatorEffectPort> = {}
 ): CoordinatorEffectPort {
   return {
+    refreshRecoveryClock: async () => undefined,
     classify: () => "local",
     applyLocal: async ({ session: current, now }) => ({
       ...clone(current),
@@ -256,6 +258,95 @@ function trackingSessionLock(): {
 }
 
 describe("durable trade coordinator shell", () => {
+  it.each(["unvalidated", "validated"] as const)("refreshes time before %s incoming-message acceptance and recovers when it has expired", async status => {
+    const current = session();
+    current.privateState.transcript.choreography.phase = "awaiting_session_ack";
+    current.privateState.pendingIncoming = { message: { expires_at: current.updatedAt + 50 },
+      validation: { status } } as TradeSession["privateState"]["pendingIncoming"];
+    const repository = new MemorySessionRepository(current);
+    const applyLocal = vi.fn(port().applyLocal);
+    const refreshRecoveryClock = vi.fn(async () => current.updatedAt + 51);
+    const coordinator = new TradeCoordinator({ repository, effects: port({ refreshRecoveryClock, applyLocal }), now: () => current.updatedAt });
+    await coordinator.advance(current.sessionId);
+    expect(refreshRecoveryClock).toHaveBeenCalledWith(expect.any(Object), true);
+    expect(applyLocal).toHaveBeenCalledWith(expect.objectContaining({ action: { kind: "enter_recovery" } }));
+  });
+
+  it.each([false, true])("keeps incoming acceptance checkpointed when clock evidence is unavailable (missing provider=%s)", async missing => {
+    const current = session();
+    current.privateState.pendingIncoming = { message: { expires_at: current.updatedAt + 300 },
+      validation: { status: "validated" } } as TradeSession["privateState"]["pendingIncoming"];
+    const repository = new MemorySessionRepository(current);
+    const applyLocal = vi.fn();
+    const effects = port({ applyLocal, refreshRecoveryClock: async () => undefined });
+    if (missing) Object.defineProperty(effects, "refreshRecoveryClock", { value: undefined });
+    const coordinator = new TradeCoordinator({ repository, effects, now: () => current.updatedAt });
+    await expect(coordinator.advance(current.sessionId)).rejects.toBeInstanceOf(missing ? TypeError : TradeRecoveryPendingError);
+    expect(repository.save).not.toHaveBeenCalled();
+    expect(applyLocal).not.toHaveBeenCalled();
+    expect(await repository.get(current.sessionId)).toEqual(current);
+  });
+
+  it("forces fresh scheduling evidence after a prepared operation fails and replans recovery on retry", async () => {
+    const current = session();
+    current.phase = "base_locked";
+    current.privateState.cashuOperation = { kind: "outgoing-lock", status: "prepared", inputsReserved: true,
+      operationId: "offline-operation", artifact: { operationCommitment: "ab".repeat(32) } } as TradeSession["privateState"]["cashuOperation"];
+    const repository = new MemorySessionRepository(current);
+    const applyLocal = vi.fn(port().applyLocal);
+    const refreshRecoveryClock = vi.fn(async () => current.plan.makerClaimCutoff + 1);
+    const coordinator = new TradeCoordinator({ repository, effects: port({ refreshRecoveryClock, applyLocal,
+      classify: action => action.kind === "execute_cashu_operation" ? "external" : "local",
+      performExternal: async () => { throw new TradeRecoveryPendingError(); } }), now: () => current.updatedAt - 3600 });
+    await expect(coordinator.advance(current.sessionId)).rejects.toBeInstanceOf(TradeRecoveryPendingError);
+    expect(refreshRecoveryClock).toHaveBeenCalledWith(expect.any(Object), true);
+    expect(repository.save).not.toHaveBeenCalled();
+    await coordinator.advance(current.sessionId);
+    expect(applyLocal).toHaveBeenCalledWith(expect.objectContaining({ action: { kind: "enter_recovery" } }));
+  });
+  it.each(["refunding", "awaiting_session_ack"] as const)("refreshes %s scheduling outside the session lock after an offline clock reset", async phase => {
+    const current = session();
+    current.phase = "waiting_base_refund";
+    current.privateState.transcript.choreography.phase = phase;
+    current.privateState.legs.base.token = "offline-locked-token";
+    const repository = new MemorySessionRepository(current);
+    const lock = trackingSessionLock();
+    const refreshRecoveryClock = vi.fn(async () => {
+      expect(lock.isHeld()).toBe(false);
+      return current.plan.longLocktime + current.plan.refundGuardSeconds + 1;
+    });
+    const applyLocal = vi.fn(port().applyLocal);
+    const coordinator = new TradeCoordinator({ repository, effects: port({ refreshRecoveryClock, applyLocal,
+      classify: action => action.kind === "poll_inbox" ? "external" : "local" }),
+      now: () => current.updatedAt - 3600, runSessionExclusive: lock.run });
+    await coordinator.advance(current.sessionId);
+    expect(refreshRecoveryClock).toHaveBeenCalledOnce();
+    expect(applyLocal).toHaveBeenCalledWith(expect.objectContaining({ action: { kind: "observe_base" },
+      now: current.plan.longLocktime + current.plan.refundGuardSeconds + 1 }));
+    expect(repository.save).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("does not wait for clock metadata before restoring an interrupted operation (deferred=%s)", async deferred => {
+    const current = session();
+    current.phase = "waiting_base_refund";
+    current.privateState.transcript.choreography.phase = "refunding";
+    current.privateState.cashuOperation = { kind: "outgoing-lock", status: "prepared", inputsReserved: true,
+      operationId: "offline-operation", artifact: { operationCommitment: "ab".repeat(32) } } as TradeSession["privateState"]["cashuOperation"];
+    if (deferred) {
+      current.privateState.recoveryOperation = { operation: current.privateState.cashuOperation!, cancelled: false };
+      current.privateState.cashuOperation = null;
+    }
+    const refreshRecoveryClock = vi.fn(() => new Promise<number>(() => undefined));
+    const applyLocal = vi.fn(port().applyLocal);
+    const performExternal = vi.fn(async ({ session: before, now }) => ({ ...clone(before), revision: before.revision + 1, updatedAt: now }));
+    const coordinator = new TradeCoordinator({ repository: new MemorySessionRepository(current),
+      effects: port({ refreshRecoveryClock, applyLocal, performExternal,
+        classify: action => action.kind === "recover_cashu_operation" ? "external" : "local" }), now: () => current.updatedAt });
+    await coordinator.advance(current.sessionId);
+    expect(deferred ? performExternal : applyLocal).toHaveBeenCalledWith(expect.objectContaining({ action: {
+      kind: deferred ? "recover_cashu_operation" : "enter_recovery" } }));
+    expect(refreshRecoveryClock).not.toHaveBeenCalled();
+  });
   it("seeds scheduling from the saved local timestamp after rollback and reload", async () => {
     const current = session();
     current.privateState.inbox.status = "unregistered";

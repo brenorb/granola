@@ -294,7 +294,8 @@ export class BrowserTradeController {
         actions += 1;
         idlePolls = 0;
       } catch (error) {
-        const recovering = ["waiting_base_refund", "waiting_quote_refund", "waiting_base_claim"].includes(current.phase);
+        const recovering = ["waiting_base_refund", "waiting_quote_refund", "waiting_base_claim"].includes(current.phase) ||
+          error instanceof TradeRecoveryPendingError || (error instanceof PublicOperationError && error.code === "recovery_pending");
         if (!recovering && !(error instanceof TradeRecoveryPendingError) &&
           !(error instanceof PublicOperationError && error.code === "recovery_pending") && !PEER_WAIT_MESSAGES.has(messageOf(error))) {
           throw error;

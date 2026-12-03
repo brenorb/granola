@@ -344,7 +344,8 @@ export function nextCoordinatorAction(
     return pendingRecovery ? deferredAction : { kind: "none" };
   }
   if (!recovering && (unsafeStagedDelivery(session, now) ||
-    (session.privateState.pendingIncoming !== null && now >= session.plan.makerClaimCutoff))) {
+    (session.privateState.pendingIncoming !== null &&
+      (now >= session.plan.makerClaimCutoff || now >= session.privateState.pendingIncoming.message.expires_at)))) {
     return { kind: "enter_recovery" };
   }
   const awaitingClaim = session.role === "taker" &&

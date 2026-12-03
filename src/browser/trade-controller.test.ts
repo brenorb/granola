@@ -620,6 +620,14 @@ describe("BrowserTradeController", () => {
     expect(api.advanceTrade).toHaveBeenCalledTimes(2);
   });
 
+  it("reports a financial recovery deadline for repeated prepared-operation failures before a refund phase", async () => {
+    const { TradeRecoveryPendingError } = await import("../trade/model.js");
+    const { controller, api } = setup({ wait: async () => undefined });
+    api.advanceTrade.mockRejectedValue(new PublicOperationError(new TradeRecoveryPendingError()));
+    await expect(controller.runUntilSettled(sessionId)).rejects.toThrow("Trade recovery did not finish before the agent deadline");
+    expect(api.advanceTrade).toHaveBeenCalledTimes(2400);
+  });
+
   it("keeps retrying a due refund through mint outages", async () => {
     const wait = vi.fn(async () => undefined);
     const { controller, api } = setup({ wait });

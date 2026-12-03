@@ -79,6 +79,8 @@ import { canonicalJson } from "../core/canonical-json.js";
 import { projectedLockToken } from "../cashu/trade-client.js";
 import { assertTradeMessageCapacity } from "./message-capacity.js";
 import { appendMintObservation } from "./mint-observations.js";
+import { requiresFrozenRecovery } from "./session.js";
+import { nonRegressingUnixClock } from "../core/clock.js";
 
 type WithWalletLock = <T>(action: () => Promise<T>) => Promise<T>;
 
@@ -141,6 +143,7 @@ export interface GranolaCoordinatorEffectsOptions {
     | "completeRefund"
     | "observeSpentInternal"
     | "recoverOperation"
+    | "refreshClock"
   >;
   wallet: Pick<WalletRepository, "load" | "save">;
   reservations: Pick<ProofReservationRepository, "load" | "reserve" | "release">;
@@ -521,6 +524,9 @@ function cashuResult(
 }
 
 export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
+  private recoveryClock: { at: number; floor: number } | undefined;
+  // The coordinator supplies the epoch; keep elapsed time across validation awaits.
+  private readonly operationClock = nonRegressingUnixClock(() => 0);
   // Public inbox hints only; never retain bearer material or reuse across identities.
   private readonly inboxPrefetch = new Map<string, {
     expiresAt: number;
@@ -558,6 +564,25 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
 
   classify(action: CoordinatorAction): "local" | "external" {
     return EXTERNAL_ACTIONS.has(action.kind) ? "external" : "local";
+  }
+
+  async refreshRecoveryClock(session: TradeSession, force = false): Promise<number | undefined> {
+    if (session.phase === "filled" || session.phase === "released" ||
+      (session.phase === "frozen" && !requiresFrozenRecovery(session))) return undefined;
+    const at = performance.now();
+    const cached = this.recoveryClock;
+    if (!force && cached && at >= cached.at && at - cached.at < 60_000) {
+      return cached.floor + Math.floor((at - cached.at) / 1000);
+    }
+    const results = await Promise.allSettled([...new Set([session.terms.baseMint, session.terms.quoteMint])]
+      .map(async mint => ({ floor: await this.cashu.refreshClock(mint), at: performance.now() })));
+    const times = results.flatMap(result => result.status === "fulfilled" &&
+      Number.isSafeInteger(result.value.floor) && result.value.floor >= 0 ? [result.value] : []);
+    if (times.length === 0) return undefined; // An outage cannot suppress non-clock recovery work.
+    const receivedAt = performance.now();
+    const floor = Math.max(...times.map(time => time.floor + Math.floor(Math.max(0, receivedAt - time.at) / 1000)));
+    this.recoveryClock = { at: receivedAt, floor };
+    return floor;
   }
 
   async externalFingerprintMaterial(
@@ -600,6 +625,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
   }
 
   async applyLocal(input: CoordinatorStepInput): Promise<TradeSession> {
+    input = { ...input, now: this.operationClock(input.now) };
     const { action, session, now } = input;
     switch (action.kind) {
       case "complete_settlement": {
@@ -693,6 +719,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
   }
 
   async performExternal(input: CoordinatorExternalEffectInput): Promise<TradeSession> {
+    input = { ...input, now: this.operationClock(input.now) };
     if (this.ensureRelayReady && ["publish_inbox_registration", "verify_inbox_registration", "deliver_outbox", "poll_inbox",
       "stage_reserve_propose", "stage_reserve_accept", "stage_session_ack", "stage_base_lock",
       "stage_base_lock_ack", "stage_quote_lock", "stage_quote_lock_ack"].includes(input.action.kind)) {
@@ -1613,6 +1640,8 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       session.privateState.transcript.choreography,
       message
     );
+    now = this.operationClock(now);
+    if (now >= pending.message.expires_at) throw new TradeRecoveryPendingError();
     const next = bump(session, now);
     commitTranscript(next, pending.message, pending.rumor.id, pending.transcriptHash, choreography);
     next.privateState.pendingIncoming = null;
@@ -1822,28 +1851,19 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
     if (!operation || operation.status !== "prepared" || !operation.inputsReserved) {
       throw new Error("Cashu operation is not checkpointed for execution");
     }
-    let completed: CompletedLock | CompletedHtlcSpend;
-    if (operation.kind === "outgoing-lock") {
-      // Restarted sessions may resume directly from the prepared mint checkpoint.
-      this.prefetchNextInbox(session, now);
-      completed = await this.cashu.completeOutgoingLock(
-        operation.artifact,
-        operation.artifact.expected
-      );
-    } else if (operation.kind === "claim") {
-      completed = await this.cashu.completeClaim(
-        operation.artifact,
-        session.privateState.cashuPrivateKey,
-        operation.artifact.expected
-      );
-    } else {
-      completed = await this.cashu.completeRefund(
-        operation.artifact,
-        session.privateState.refundPrivateKey,
-        operation.artifact.expected
-      );
-    }
-    return this.recordCashuCompletion(session, operation, completed, now);
+    try {
+      let completed: CompletedLock | CompletedHtlcSpend;
+      if (operation.kind === "outgoing-lock") {
+        // Restarted sessions may resume directly from the prepared mint checkpoint.
+        this.prefetchNextInbox(session, now);
+        completed = await this.cashu.completeOutgoingLock(operation.artifact, operation.artifact.expected);
+      } else if (operation.kind === "claim") {
+        completed = await this.cashu.completeClaim(operation.artifact, session.privateState.cashuPrivateKey, operation.artifact.expected);
+      } else {
+        completed = await this.cashu.completeRefund(operation.artifact, session.privateState.refundPrivateKey, operation.artifact.expected);
+      }
+      return await this.recordCashuCompletion(session, operation, completed, now);
+    } catch { throw new TradeRecoveryPendingError(); }
   }
 
   private async recoverCashu(session: TradeSession, now: number): Promise<TradeSession> {

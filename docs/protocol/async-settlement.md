@@ -27,6 +27,19 @@ chosen cutoff is part of its immutable prepared artifact and commitment. A lost
 response can still restore accepted outputs after the cutoff; it cannot submit
 a new late claim or lock. Refund submission likewise checks current eligibility.
 
+Coordinator waits and inbox polls refresh the scheduling epoch from participating
+mints outside the session lock, including after an offline wall-clock reset. A
+60-second elapsed-time cache bounds this scheduling work; it never authorizes a
+financial submission. Incoming-message validation and commitment force a fresh
+probe and wait if no verified clock is available. Expired pending messages enter
+recovery, and elapsed time is checked again after asynchronous choreography
+validation. Custom coordinator effects must provide the clock-refresh port.
+
+Exact-output recovery and wallet reconciliation run before clock refreshes.
+Failures executing a prepared financial operation retain the exact journal and
+use the pending-recovery retry path. A failed attempt forces a scheduling refresh
+so the next step can select recovery instead of retrying a stale pre-cutoff action.
+
 Inactive input keysets remain valid for redemption, refund preparation, output
 restoration and spent observation. New incoming-lock admission still requires an
 active keyset. The SDK chooses an active output keyset when preparing redemption;

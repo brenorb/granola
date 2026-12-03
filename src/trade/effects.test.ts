@@ -12,6 +12,7 @@ import type { WalletState } from "../core/wallet.js";
 import type { NostrTradeTransport } from "../nostr/trade-transport.js";
 import { createInboxList } from "../nostr/inbox.js";
 import { RESOURCE_LIMITS } from "../core/resource-limits.js";
+import { TradeRecoveryPendingError } from "./model.js";
 import {
   createProjectionTemplate,
   parseProjectionEvent,
@@ -414,8 +415,10 @@ interface Harness {
     prepareOutgoingLock: ReturnType<typeof vi.fn>;
     completeOutgoingLock: ReturnType<typeof vi.fn>;
     completeClaim: ReturnType<typeof vi.fn>;
+    completeRefund: ReturnType<typeof vi.fn>;
     recoverOperation: ReturnType<typeof vi.fn>;
     observeSpentInternal: ReturnType<typeof vi.fn>;
+    refreshClock: ReturnType<typeof vi.fn>;
   };
   wallet: {
     load: ReturnType<typeof vi.fn>;
@@ -465,6 +468,7 @@ function harness(): Harness {
     completeRefund: vi.fn(),
     recoverOperation: vi.fn(),
     observeSpentInternal: vi.fn(),
+    refreshClock: vi.fn(),
     checkToken: vi.fn()
   };
   const wallet = {
@@ -562,6 +566,81 @@ async function takerAwaitingFillVerification(): Promise<{
 }
 
 describe("GranolaCoordinatorEffects", () => {
+  it("does not commit a validated message when its expiry passes during asynchronous choreography validation", async () => {
+    const { effects } = harness();
+    const current = stagedDeliverySession();
+    const envelope = current.privateState.outbox!;
+    const message = { ...envelope.message, type: "error" as const, expires_at: NOW + 1,
+      previous_message_id: "11111111-1111-4111-8111-111111111110",
+      body: { schema: "granola/atomic-swap-body/v1", code: "counterparty_abort", at_phase: "negotiating",
+        failed_message_id: null, retryable: true } };
+    Object.assign(current.privateState.transcript.choreography, { phase: "awaiting_reserve_accept", sessionId: current.sessionId,
+      reservationId: current.reservationId, orderAddress: current.orderAddress, termsHash: message.terms_hash,
+      lastMessageId: message.previous_message_id });
+    current.privateState.outbox = null;
+    current.privateState.pendingIncoming = { message, wrapper: envelope.wrapper, seal: envelope.seal, rumor: envelope.rumor,
+      transcriptHash: "ab".repeat(32), receivedAt: NOW,
+      validation: { status: "validated", checkedAt: NOW, error: null } };
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    const before = clone(current);
+    try {
+      const accepted = await harness().effects.applyLocal({ session: current, action: { kind: "commit_incoming" }, now: NOW });
+      expect(accepted.privateState.pendingIncoming).toBeNull();
+      const pending = effects.applyLocal({ session: current, action: { kind: "commit_incoming" }, now: NOW });
+      queueMicrotask(() => { elapsed = 2000; });
+      await expect(pending).rejects.toBeInstanceOf(TradeRecoveryPendingError);
+    } finally { clock.mockRestore(); }
+    expect(current).toEqual(before);
+  });
+  it("refreshes both mint clocks, bounds scheduling-cache lifetime and tolerates a partial outage", async () => {
+    const { effects, cashu } = harness();
+    const elapsed = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      cashu.refreshClock.mockImplementation(async mint => {
+        if (mint === baseSession().terms.baseMint) return NOW + 100;
+        throw new Error("Synthetic mint outage");
+      });
+      expect(await effects.refreshRecoveryClock(baseSession())).toBe(NOW + 100);
+      expect(cashu.refreshClock).toHaveBeenCalledTimes(2);
+      elapsed.mockReturnValue(59_000);
+      expect(await effects.refreshRecoveryClock(baseSession())).toBe(NOW + 159);
+      expect(cashu.refreshClock).toHaveBeenCalledTimes(2);
+      elapsed.mockReturnValue(60_000);
+      cashu.refreshClock.mockResolvedValue(NOW + 160);
+      expect(await effects.refreshRecoveryClock(baseSession())).toBe(NOW + 160);
+      expect(cashu.refreshClock).toHaveBeenCalledTimes(4);
+    } finally { elapsed.mockRestore(); }
+  });
+
+  it("does not cache a failed clock probe or query resolved sessions", async () => {
+    const { effects, cashu } = harness();
+    cashu.refreshClock.mockRejectedValue(new Error("Synthetic clock outage"));
+    expect(await effects.refreshRecoveryClock(baseSession())).toBeUndefined();
+    cashu.refreshClock.mockResolvedValue(NOW + 200);
+    expect(await effects.refreshRecoveryClock(baseSession())).toBeGreaterThanOrEqual(NOW + 200);
+    expect(cashu.refreshClock).toHaveBeenCalledTimes(4);
+    cashu.refreshClock.mockResolvedValue(NOW + 201);
+    expect(await effects.refreshRecoveryClock(baseSession(), true)).toBeGreaterThanOrEqual(NOW + 201);
+    expect(cashu.refreshClock).toHaveBeenCalledTimes(6);
+    await effects.refreshRecoveryClock({ ...baseSession(), phase: "filled" });
+    await effects.refreshRecoveryClock({ ...baseSession(), phase: "released" });
+    expect(cashu.refreshClock).toHaveBeenCalledTimes(6);
+  });
+
+  it.each(["outgoing-lock", "claim", "refund"] as const)("retries clock or mint failures for a prepared %s without changing its journal", async kind => {
+    const { effects, cashu, wallet, reservations } = harness();
+    const current = baseSession();
+    current.privateState.cashuOperation = { operationId: "offline-prepared-operation", leg: "base", kind,
+      status: "prepared", preparedAt: NOW - 1, inputsReserved: true, artifact: { ...preparedOperation(), kind }, result: null };
+    const method = kind === "outgoing-lock" ? cashu.completeOutgoingLock : kind === "claim" ? cashu.completeClaim : cashu.completeRefund;
+    method.mockRejectedValue(new Error("Mint does not report a valid NUT-06 server clock"));
+    const before = clone(current);
+    await expect(effects.performExternal(externalInput({ kind: "execute_cashu_operation" }, current))).rejects.toBeInstanceOf(TradeRecoveryPendingError);
+    expect(current).toEqual(before);
+    expect(wallet.save).not.toHaveBeenCalled();
+    expect(reservations.release).not.toHaveBeenCalled();
+  });
   it("keeps repeated and oscillating mint polls bounded while retaining fresh evidence", async () => {
     const { effects, cashu } = harness();
     let current = baseSession();
@@ -666,7 +745,7 @@ describe("GranolaCoordinatorEffects", () => {
       const input = externalInput({ kind: "stage_reserve_propose" }, registered);
       if (scenario === "expired") input.now += 11;
       const clock = scenario === "expired while awaiting"
-        ? vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(11_000)
+        ? vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(11_000)
         : null;
       try {
         await expect(effects.performExternal(input)).rejects.toThrow("discovery complete");

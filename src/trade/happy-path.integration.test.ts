@@ -230,6 +230,7 @@ interface FakeLock {
 }
 
 class MemoryCashuMint {
+  async refreshClock(): Promise<number> { return NOW; }
   async recoverOperation(): Promise<undefined> { return undefined; }
   pendingObservations = 0;
   private readonly locks = new Map<string, FakeLock>();

@@ -11,6 +11,7 @@ import {
 
 import { canonicalJson } from "../core/canonical-json.js";
 import { nonRegressingUnixClock, type NonRegressingUnixClock } from "../core/clock.js";
+import { TradeRecoveryPendingError } from "./model.js";
 
 export interface CoordinatorSessionRepository {
   list(): Promise<TradeSession[]>;
@@ -32,6 +33,8 @@ export interface CoordinatorExternalEffectInput extends CoordinatorStepInput {
 }
 
 export interface CoordinatorEffectPort {
+  /** Scheduling only. Financial submissions still require their own fresh mint evidence. */
+  refreshRecoveryClock(session: TradeSession, force?: boolean): Promise<number | undefined>;
   classify(
     action: CoordinatorAction,
     session: TradeSession
@@ -79,7 +82,8 @@ interface ExternalSnapshot {
 }
 
 type InitialStep =
-  | { kind: "complete"; view: PublicTradeView; session: TradeSession }
+  | { kind: "clock"; session: TradeSession }
+  | { kind: "complete"; view: PublicTradeView; session: TradeSession; idle?: true }
   | { kind: "external"; snapshot: ExternalSnapshot };
 
 async function sha256(value: string): Promise<string> {
@@ -449,15 +453,19 @@ export class TradeCoordinator {
     return pending;
   }
 
-  private async advanceOnce(sessionId: string): Promise<PublicTradeView> {
+  private async advanceOnce(sessionId: string, clockRefreshed = false): Promise<PublicTradeView> {
     const initial = await this.runSessionExclusive(
       sessionId,
       async (): Promise<InitialStep> => {
         const current = await this.requiredSession(sessionId);
         const now = this.now(current.updatedAt);
         const action = nextCoordinatorAction(current, now);
+        if (!clockRefreshed &&
+          (action.kind === "validate_incoming" || action.kind === "commit_incoming")) {
+          return { kind: "clock", session: current };
+        }
         if (action.kind === "none") {
-          return { kind: "complete", view: publicTradeView(current), session: current };
+          return { kind: "complete", view: publicTradeView(current), session: current, idle: true };
         }
         const execution = this.effects.classify(action, structuredClone(current));
         if (execution === "local") {
@@ -502,6 +510,22 @@ export class TradeCoordinator {
       }
     );
 
+    if (initial.kind === "clock") {
+      const floor = await this.effects.refreshRecoveryClock(structuredClone(initial.session), true);
+      if (floor === undefined) throw new TradeRecoveryPendingError();
+      this.now(floor);
+      return this.advanceOnce(sessionId, true);
+    }
+    if (!clockRefreshed &&
+      (initial.kind === "complete" ? initial.idle : initial.snapshot.action.kind === "poll_inbox")) {
+      const session = initial.kind === "complete" ? initial.session : initial.snapshot.session;
+      // No session/wallet lock spans this network read. Exact-output recovery never waits on it.
+      const floor = await this.effects.refreshRecoveryClock(structuredClone(session));
+      if (floor !== undefined) {
+        this.now(floor);
+        return this.advanceOnce(sessionId, true);
+      }
+    }
     if (initial.kind === "complete") {
       this.startAnnouncements(initial.session);
       return initial.view;
@@ -559,6 +583,14 @@ export class TradeCoordinator {
       succeeded = true;
       this.startAnnouncements(completed.session);
       return completed.view;
+    } catch (error) {
+      if (error instanceof TradeRecoveryPendingError) {
+        try {
+          const floor = await this.effects.refreshRecoveryClock(structuredClone(snapshot.session), true);
+          if (floor !== undefined) this.now(floor);
+        } catch { /* Preserve the exact prepared operation and original pending-recovery signal. */ }
+      }
+      throw error;
     } finally {
       this.recordProfile(
         snapshot.action,
