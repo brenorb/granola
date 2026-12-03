@@ -1,5 +1,5 @@
 import { bothLegsSpent, usesDirectRouting } from "./coordinator-plan.js";
-import { slotLeg } from "./model.js";
+import { slotLeg, TradeRecoveryPendingError } from "./model.js";
 import {
   getPubKeyFromPrivKey,
   verifyHTLCHash
@@ -137,6 +137,7 @@ export interface GranolaCoordinatorEffectsOptions {
     | "prepareRefund"
     | "completeRefund"
     | "observeSpentInternal"
+    | "recoverOperation"
   >;
   wallet: Pick<WalletRepository, "load" | "save">;
   reservations: Pick<ProofReservationRepository, "load" | "reserve" | "release">;
@@ -157,6 +158,8 @@ const EXTERNAL_ACTIONS = new Set<CoordinatorAction["kind"]>([
   "validate_incoming",
   "reserve_cashu_inputs",
   "execute_cashu_operation",
+  "recover_cashu_operation",
+  "reconcile_recovery_operation",
   "reconcile_wallet",
   "stage_reserve_propose",
   "stage_order_reserve",
@@ -641,21 +644,40 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
         // is abandoned. Existing lock journals retain the recovery capability.
         next.privateState.pendingIncoming = null;
         next.privateState.outbox = null;
+        const operation = session.privateState.cashuOperation;
+        if (operation?.status === "prepared" && operation.kind !== "refund") {
+          if (next.privateState.recoveryOperation) throw new Error("Recovery operation is already retained");
+          next.privateState.recoveryOperation = { operation: structuredClone(operation), cancelled: false };
+          next.privateState.cashuOperation = null;
+        }
         next.privateState.transcript.choreography.phase = "refunding";
         if (
           session.role === "maker" &&
-          session.privateState.legs[slotLeg(session, "base")].token !== null
+          (session.privateState.legs[slotLeg(session, "base")].token !== null ||
+            next.privateState.recoveryOperation !== undefined)
         ) {
           next.phase = "waiting_base_refund";
         } else if (
           session.role === "taker" &&
-          session.privateState.legs[slotLeg(session, "quote")].token !== null
+          (session.privateState.legs[slotLeg(session, "quote")].token !== null ||
+            next.privateState.recoveryOperation !== undefined)
         ) {
           next.phase = "waiting_quote_refund";
         } else {
           next.phase = "frozen";
           next.privateState.transcript.choreography.phase = "failed";
         }
+        return next;
+      }
+      case "finish_recovery": {
+        const operation = session.privateState.cashuOperation;
+        const cancelled = session.privateState.recoveryOperation?.cancelled === true &&
+          session.privateState.legs[slotLeg(session, session.role === "maker" ? "base" : "quote")].token === null;
+        if (!cancelled && (operation?.kind !== "refund" || operation.status !== "wallet_applied")) {
+          throw new Error("Recovery completion requires a wallet-applied refund");
+        }
+        const next = bump(session, now);
+        next.phase = cancelled ? "frozen" : "released";
         return next;
       }
       default:
@@ -702,6 +724,10 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
         return this.prepareCashu(input.session, input.action.kind, input.now);
       case "execute_cashu_operation":
         return this.executeCashu(input.session, input.now);
+      case "recover_cashu_operation":
+        return this.recoverCashu(input.session, input.now);
+      case "reconcile_recovery_operation":
+        return this.reconcileWallet(input.session, input.now, true);
       case "reconcile_wallet":
         return this.reconcileWallet(input.session, input.now);
       case "observe_base":
@@ -1777,12 +1803,51 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
         operation.artifact.expected
       );
     }
+    return this.recordCashuCompletion(session, operation, completed, now);
+  }
+
+  private async recoverCashu(session: TradeSession, now: number): Promise<TradeSession> {
+    const deferred = session.privateState.recoveryOperation;
+    if (!deferred || deferred.cancelled || deferred.operation.status !== "prepared") {
+      throw new Error("No pending recovery operation");
+    }
+    const operation = deferred.operation;
+    if (!operation.inputsReserved) {
+      // Execution requires a persisted reservation checkpoint, so this exact
+      // operation could not have been submitted. A reservation write may have
+      // succeeded just before a crash; release only these never-submitted inputs.
+      await this.withWalletLock(async () => {
+        const reservations = await this.reservations.load();
+        await this.reservations.release(reservations.revision, {
+          sessionId: session.sessionId, proofSecrets: operation.artifact.spentSecrets
+        });
+      });
+      const next = bump(session, now);
+      next.privateState.recoveryOperation!.cancelled = true;
+      return next;
+    }
+    let completed: CompletedLock | CompletedHtlcSpend | undefined;
+    try { completed = await this.cashu.recoverOperation(operation.artifact); }
+    catch { throw new TradeRecoveryPendingError(); }
+    if (!completed) throw new TradeRecoveryPendingError();
+    return this.recordCashuCompletion(session, operation, completed, now, true);
+  }
+
+  private async recordCashuCompletion(
+    session: TradeSession,
+    operation: NonNullable<TradeSession["privateState"]["cashuOperation"]>,
+    completed: CompletedLock | CompletedHtlcSpend,
+    now: number,
+    recovery = false
+  ): Promise<TradeSession> {
     const next = bump(session, now);
-    next.privateState.cashuOperation = {
+    const journal = {
       ...structuredClone(operation),
-      status: "completed",
+      status: "completed" as const,
       result: cashuResult(operation.artifact, completed)
     };
+    if (recovery) next.privateState.recoveryOperation!.operation = journal;
+    else next.privateState.cashuOperation = journal;
     if ("lockedToken" in completed) {
       const leg = operation.leg;
       const tokenCommitment = await this.commitment(completed.lockedToken);
@@ -1808,9 +1873,10 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
 
   private async reconcileWallet(
     session: TradeSession,
-    now: number
+    now: number,
+    recovery = false
   ): Promise<TradeSession> {
-    const operation = session.privateState.cashuOperation;
+    const operation = recovery ? session.privateState.recoveryOperation?.operation : session.privateState.cashuOperation;
     if (!operation || operation.status !== "completed" || operation.result === null) {
       throw new Error("Cashu result is not checkpointed for reconciliation");
     }
@@ -1837,7 +1903,8 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       });
     });
     const next = bump(session, now);
-    next.privateState.cashuOperation!.status = "wallet_applied";
+    if (recovery) next.privateState.recoveryOperation!.operation.status = "wallet_applied";
+    else next.privateState.cashuOperation!.status = "wallet_applied";
     return next;
   }
 

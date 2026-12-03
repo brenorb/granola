@@ -229,6 +229,7 @@ interface FakeLock {
 }
 
 class MemoryCashuMint {
+  async recoverOperation(): Promise<undefined> { return undefined; }
   pendingObservations = 0;
   private readonly locks = new Map<string, FakeLock>();
   private readonly claims = new Map<

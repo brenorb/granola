@@ -343,6 +343,21 @@ describe("CashuTradeClient durable outgoing locks", () => {
 });
 
 describe("incoming lock validation and settlement", () => {
+  it("restores interrupted claims without ever submitting them again", async () => {
+    const material = createHtlcMaterial();
+    const { client, dependencies, wallet } = harness(material.hash);
+    const prepared = await client.prepareClaim({
+      token: "synthetic-encoded-lock", expected: expected(material.hash),
+      preimage: material.preimage, settlementPrivateKey: "synthetic-key-handle",
+      now: 1400, claimCutoff: 1480
+    });
+    await expect(client.recoverOperation(prepared)).resolves.toBeUndefined();
+    expect(wallet.completeSwap).not.toHaveBeenCalled();
+    vi.mocked(dependencies.recover).mockResolvedValue({ keep: [ordinaryProof(10, 4)], send: [] });
+    await expect(client.recoverOperation(prepared)).resolves.toMatchObject({ summary: { amount: "10" } });
+    expect(wallet.completeSwap).not.toHaveBeenCalled();
+  });
+
   it("hashes the token while fresh mint validation is pending", async () => {
     const material = createHtlcMaterial();
     const { client, dependencies, locked } = harness(material.hash);

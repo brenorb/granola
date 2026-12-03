@@ -1484,24 +1484,40 @@ function assertSession(value: unknown): asserts value is TradeSession {
         messageId === outbox.message.message_id || rumorId === outbox.rumor.id)
     ) throw new Error("Trade outbox artifacts disagree with the durable transcript");
   }
-  if (privateState.cashuOperation !== null) {
-    validateCashuOperation(privateState.cashuOperation);
-    if (privateState.cashuOperation.preparedAt > updatedAt) {
+  let recoveryOperation: CashuOperationJournal | undefined;
+  if (privateState.cashuOperation !== null) validateCashuOperation(privateState.cashuOperation);
+  if (privateState.recoveryOperation !== undefined) {
+    const deferred = object(privateState.recoveryOperation, "Recovery operation");
+    exactKeys(deferred, ["operation", "cancelled"], "Recovery operation");
+    validateCashuOperation(deferred.operation);
+    recoveryOperation = deferred.operation;
+    if (typeof deferred.cancelled !== "boolean" ||
+      (deferred.cancelled && (deferred.operation.inputsReserved || deferred.operation.status !== "prepared"))) {
+      throw new Error("Recovery cancellation lacks a never-submitted operation");
+    }
+    if (privateState.cashuOperation?.operationId === deferred.operation.operationId) {
+      throw new Error("Recovery and active operations must be distinct");
+    }
+  }
+  for (const operation of [privateState.cashuOperation, recoveryOperation]) {
+    if (!operation) continue;
+    validateCashuOperation(operation);
+    if (operation.preparedAt > updatedAt) {
       throw new Error("Cashu operation preparation time is in the future");
     }
-    const operationEvidence = privateState.cashuOperation.leg === "base"
+    const operationEvidence = operation.leg === "base"
       ? evidenceLegs.base as TradeLegEvidence
       : evidenceLegs.quote as TradeLegEvidence;
-    const commitment = privateState.cashuOperation.artifact.operationCommitment;
-    const expected = privateState.cashuOperation.artifact.expected;
+    const commitment = operation.artifact.operationCommitment;
+    const expected = operation.artifact.expected;
     if (
       expected.binding.sessionId !== session.sessionId ||
       expected.binding.reservationId !== session.reservationId ||
       expected.binding.transcriptHash !== privateState.settlementTranscriptHash ||
       expected.hash !== privateState.htlcHash ||
-      (privateState.cashuOperation.kind === "claim" &&
+      (operation.kind === "claim" &&
         operationEvidence.claimOperationCommitment !== commitment) ||
-      (privateState.cashuOperation.kind === "refund" &&
+      (operation.kind === "refund" &&
         operationEvidence.refundOperationCommitment !== commitment)
     ) throw new Error("Cashu operation lacks matching public commitment evidence");
   }
@@ -1691,6 +1707,7 @@ const HAPPY_PATH_PHASES = new Set([
   "quote_claimed:waiting_base_claim",
   "waiting_quote_refund:waiting_base_refund",
   "waiting_base_refund:released",
+  "waiting_quote_refund:released",
   "waiting_base_claim:base_claimed"
 ]);
 
@@ -1717,6 +1734,8 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
   if (
     next.phase !== current.phase &&
     !HAPPY_PATH_PHASES.has(`${current.phase}:${next.phase}`) &&
+    !(["waiting_base_refund", "waiting_quote_refund"].includes(next.phase) &&
+      next.privateState.transcript.choreography.phase === "refunding") &&
     next.phase !== "frozen"
   ) throw new Error("Trade session phase skipped a happy-path checkpoint");
 
@@ -1796,6 +1815,27 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
 
   const currentCashu = current.privateState.cashuOperation;
   const nextCashu = next.privateState.cashuOperation;
+  const currentRecovery = current.privateState.recoveryOperation;
+  const nextRecovery = next.privateState.recoveryOperation;
+  if (currentRecovery) {
+    if (!nextRecovery ||
+      canonicalJson(currentRecovery.operation.artifact) !== canonicalJson(nextRecovery.operation.artifact) ||
+      currentRecovery.operation.operationId !== nextRecovery.operation.operationId ||
+      currentRecovery.operation.leg !== nextRecovery.operation.leg ||
+      currentRecovery.operation.preparedAt !== nextRecovery.operation.preparedAt ||
+      currentRecovery.operation.inputsReserved !== nextRecovery.operation.inputsReserved ||
+      (currentRecovery.cancelled && !nextRecovery.cancelled) ||
+      CASHU_STATUS_RANK[nextRecovery.operation.status] < CASHU_STATUS_RANK[currentRecovery.operation.status] ||
+      CASHU_STATUS_RANK[nextRecovery.operation.status] > CASHU_STATUS_RANK[currentRecovery.operation.status] + 1 ||
+      (currentRecovery.operation.result !== null && canonicalJson(currentRecovery.operation.result) !== canonicalJson(nextRecovery.operation.result))) {
+      throw new Error("Retained recovery operation regressed or changed");
+    }
+  } else if (nextRecovery && (!currentCashu || currentCashu.status !== "prepared" ||
+    currentCashu.kind === "refund" || nextCashu !== null || nextRecovery.cancelled ||
+    next.privateState.transcript.choreography.phase !== "refunding" ||
+    canonicalJson(nextRecovery.operation) !== canonicalJson(currentCashu))) {
+    throw new Error("Recovery must retain the exact prepared operation");
+  }
   if (currentCashu && nextCashu) {
     const advance = CASHU_STATUS_RANK[nextCashu.status] -
       CASHU_STATUS_RANK[currentCashu.status];
@@ -1813,7 +1853,8 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
         advance > 1
       )
     ) throw new Error("Cashu operation checkpoint regressed or changed");
-  } else if (currentCashu && currentCashu.status !== "wallet_applied") {
+  } else if (currentCashu && currentCashu.status !== "wallet_applied" &&
+    !(nextRecovery && !currentRecovery && canonicalJson(nextRecovery.operation) === canonicalJson(currentCashu))) {
     throw new Error("Cashu operation cannot be cleared before wallet application");
   }
 

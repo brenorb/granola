@@ -107,6 +107,15 @@ function externalArtifact(
   const cashu = session.privateState.cashuOperation;
 
   switch (action.kind) {
+    case "recover_cashu_operation":
+    case "reconcile_recovery_operation": {
+      const deferred = session.privateState.recoveryOperation;
+      if (!deferred || deferred.cancelled ||
+        deferred.operation.status !== (action.kind === "recover_cashu_operation" ? "prepared" : "completed")) {
+        checkpointError(action);
+      }
+      return deferred;
+    }
     case "publish_order_projection":
       if (
         publication?.status !== "staged" ||

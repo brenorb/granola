@@ -296,6 +296,35 @@ function setWalletAppliedRefund(
 }
 
 describe("atomic swap coordinator action planning", () => {
+  it("finishes taker recovery after wallet credit without refunding the same token twice", () => {
+    const current = session("taker", "refunding");
+    current.phase = "waiting_quote_refund";
+    markLockReady(current, "quote");
+    setWalletAppliedRefund(current, "quote", "wallet_applied");
+    expect(nextCoordinatorAction(current, current.plan.shortLocktime + 61).kind).toBe("finish_recovery");
+    current.phase = "released";
+    expect(nextCoordinatorAction(current, current.plan.reservationExpiresAt + 1).kind).toBe("none");
+  });
+
+  it("refunds the owned leg even while another prepared operation remains ambiguous", () => {
+    const current = session("maker", "refunding");
+    markLockReady(current, "base");
+    current.phase = "waiting_base_refund";
+    current.privateState.recoveryOperation = {
+      operation: { status: "prepared", kind: "claim", leg: "quote", inputsReserved: true } as never,
+      cancelled: false
+    };
+    expect(nextCoordinatorAction(current, current.plan.makerClaimCutoff).kind).toBe("recover_cashu_operation");
+    const eligible = current.plan.longLocktime + current.plan.refundGuardSeconds + 1;
+    expect(nextCoordinatorAction(current, eligible).kind).toBe("observe_base");
+    markPostExpiryUnspent(current, "base", eligible);
+    expect(nextCoordinatorAction(current, eligible).kind).toBe("prepare_base_refund");
+    setWalletAppliedRefund(current, "base", "wallet_applied");
+    expect(nextCoordinatorAction(current, eligible).kind).toBe("recover_cashu_operation");
+    current.privateState.recoveryOperation.operation.status = "completed";
+    expect(nextCoordinatorAction(current, eligible).kind).toBe("reconcile_recovery_operation");
+  });
+
   it("lets refund recovery bypass stale inbox and outbox work", () => {
     const current = session("maker", "refunding");
     markLockReady(current, "base");

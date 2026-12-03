@@ -1,5 +1,12 @@
 import { quoteAmountForSettlement } from "../order/model.js";
 
+export class TradeRecoveryPendingError extends Error {
+  constructor() {
+    super("Trade recovery is waiting for mint evidence");
+    this.name = "TradeRecoveryPendingError";
+  }
+}
+
 export interface SettlementPlan {
   anchor: number;
   shortLocktime: number;

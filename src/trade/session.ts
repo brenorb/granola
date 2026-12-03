@@ -174,6 +174,8 @@ export interface TradePrivateState {
   transcript: TradeTranscriptJournal;
   outbox: TradeOutboxJournal | null;
   cashuOperation: CashuOperationJournal | null;
+  /** An interrupted operation is retained until its exact outputs are recovered. */
+  recoveryOperation?: { operation: CashuOperationJournal; cancelled: boolean };
   legs: {
     base: PrivateLegJournal;
     quote: PrivateLegJournal;

@@ -15,6 +15,9 @@ export type CoordinatorAction =
   | { kind: "commit_incoming" }
   | { kind: "reserve_cashu_inputs" }
   | { kind: "execute_cashu_operation" }
+  | { kind: "recover_cashu_operation" }
+  | { kind: "reconcile_recovery_operation" }
+  | { kind: "finish_recovery" }
   | { kind: "reconcile_wallet" }
   | { kind: "clear_cashu_operation" }
   | { kind: "stage_reserve_propose" }
@@ -278,11 +281,36 @@ export function nextCoordinatorAction(
   const cashu = session.privateState.cashuOperation;
   const publication = session.pendingOrderPublication;
   if (cashu?.status === "completed") return { kind: "reconcile_wallet" };
-  const recovering = ["refunding", "failed"].includes(session.privateState.transcript.choreography.phase);
+  const recovering = session.privateState.transcript.choreography.phase === "refunding";
+  if (session.phase === "frozen" && terminal(session)) return { kind: "none" };
+  const deferred = session.privateState.recoveryOperation;
+  const pendingRecovery = deferred !== undefined && !deferred.cancelled &&
+    deferred.operation.status !== "wallet_applied";
+  const deferredAction: CoordinatorAction = deferred?.operation.status === "completed"
+    ? { kind: "reconcile_recovery_operation" } : { kind: "recover_cashu_operation" };
+  if (recovering && cashu?.status === "prepared") {
+    if (cashu.kind !== "refund") return { kind: "enter_recovery" };
+    if (unsafePreparedOperation(session, now)) return { kind: "none" };
+    return { kind: cashu.inputsReserved ? "execute_cashu_operation" : "reserve_cashu_inputs" };
+  }
+  if (recovering && cashu?.status === "wallet_applied" && cashu.kind !== "refund") {
+    return { kind: "clear_cashu_operation" };
+  }
+  if (recovering && cashu?.status === "wallet_applied" && cashu.kind === "refund") {
+    if (pendingRecovery) return deferredAction;
+    if (session.role === "taker" || session.reserveProjectionId === null) {
+      return { kind: session.phase === "released" ? "none" : "finish_recovery" };
+    }
+  }
   if (recovering && cashu?.status !== "prepared" &&
     !(cashu?.status === "wallet_applied" && cashu.kind === "refund")) {
     if (exactCommittedRelease(session)) return { kind: "none" };
-    return recoveryAction(session, now) ?? { kind: "none" };
+    const due = recoveryAction(session, now);
+    if (due) return due;
+    if (deferred?.cancelled && session.privateState.legs[slotLeg(session, session.role === "maker" ? "base" : "quote")].token === null) {
+      return { kind: session.phase === "frozen" ? "none" : "finish_recovery" };
+    }
+    return pendingRecovery ? deferredAction : { kind: "none" };
   }
   if (!recovering && (unsafeStagedDelivery(session, now) ||
     (session.privateState.pendingIncoming !== null && now >= session.plan.makerClaimCutoff))) {

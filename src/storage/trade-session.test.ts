@@ -429,6 +429,39 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
+  it("retains an exact interrupted mint journal across recovery and rejects its loss or mutation", async () => {
+    const driver = new MemoryStorageDriver();
+    const repository = new TradeSessionRepository(driver);
+    const prepared = structuredClone(session);
+    prepared.privateState.outbox = null;
+    prepared.privateState.cashuOperation!.status = "prepared";
+    prepared.privateState.cashuOperation!.result = null;
+    await repository.save(prepared, null);
+    const recovering = structuredClone(prepared);
+    recovering.revision++;
+    recovering.updatedAt++;
+    recovering.phase = "waiting_base_refund";
+    recovering.privateState.transcript.choreography.phase = "refunding";
+    recovering.privateState.recoveryOperation = {
+      operation: structuredClone(prepared.privateState.cashuOperation!), cancelled: false
+    };
+    recovering.privateState.cashuOperation = null;
+    await repository.save(recovering, prepared.revision);
+    const restored = (await new TradeSessionRepository(driver).get(sessionId))!;
+    expect(restored.privateState.recoveryOperation?.operation).toEqual(prepared.privateState.cashuOperation);
+    for (const mutate of [
+      (next: TradeSession) => { delete next.privateState.recoveryOperation; },
+      (next: TradeSession) => { next.privateState.recoveryOperation!.operation.artifact.spentSecrets = ["changed-input"]; },
+      (next: TradeSession) => { next.privateState.recoveryOperation!.cancelled = true; }
+    ]) {
+      const next = structuredClone(restored);
+      next.revision++;
+      next.updatedAt++;
+      mutate(next);
+      await expect(repository.save(next, restored.revision)).rejects.toThrow(/recovery/i);
+    }
+  });
+
   it("atomically persists and reloads an encrypted exact taker request binding", async () => {
     const raw = new MemoryStorageDriver();
     const repository = new TradeSessionRepository(raw);

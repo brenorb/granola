@@ -23,6 +23,21 @@ its financial inputs.
 Storage regressions verify that dropping an outbox still fails during normal
 negotiation, and succeeds during recovery while retaining lock and mint journals.
 
+An unsafe prepared lock/claim moves into a separate encrypted recovery checkpoint.
+The original artifact remains immutable and reserved. Recovery uses NUT-09 to
+restore only those exact accepted outputs; it never submits a new swap or a
+late preimage-bearing claim. Empty/failed restores yield and retry. A refund of
+the independently owned leg takes precedence once eligible. Recovered outputs
+use the same exact wallet reconciliation before their reservations are released.
+Only operations lacking a persisted execution reservation can be cancelled and
+have their reservations released without mint output recovery. An ambiguous
+submitted request remains retained if the mint cannot establish its result.
+
+A taker completes recovery after its refund reaches the wallet; it needs no
+maker-authorized public release. Regression tests cover exact-journal retention
+across reload, mutation/drop rejection, restore without resubmission, cancellation
+before execution, refund precedence, and timed mint-evidence retries.
+
 ## Durable public outbox
 
 The existing per-order outbox stores the latest complete signed projection. Financial

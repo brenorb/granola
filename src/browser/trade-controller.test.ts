@@ -575,6 +575,17 @@ describe("BrowserTradeController", () => {
     expect(wait).toHaveBeenCalledWith(5_000);
   });
 
+  it("retries pending mint recovery without consuming a financial action", async () => {
+    const { TradeRecoveryPendingError } = await import("../trade/model.js");
+    const wait = vi.fn(async () => undefined);
+    const { controller, api } = setup({ wait });
+    api.advanceTrade.mockRejectedValueOnce(new TradeRecoveryPendingError())
+      .mockResolvedValueOnce({ ...view(1), phase: "filled" });
+    await expect(controller.runUntilSettled(sessionId)).resolves.toMatchObject({ finalPhase: "filled" });
+    expect(wait).toHaveBeenCalledWith(5_000);
+    expect(api.advanceTrade).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps settling while a live inbox subscription is still connecting", async () => {
     let releaseSubscription!: () => void;
     const subscriptionGate = new Promise<void>((resolve) => {

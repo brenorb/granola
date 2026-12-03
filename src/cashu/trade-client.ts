@@ -342,6 +342,27 @@ export class CashuTradeClient {
     const completed = recovered
       ? { changeProofs: recovered.keep, lockedProofs: recovered.send }
       : await completeHtlcLock(wallet, preview);
+    return this.completedLock(artifact, preview, completed, expected);
+  }
+
+  /** Restore accepted outputs only. This must never submit a swap or disclose a preimage. */
+  async recoverOperation(artifact: PreparedTradeOperation): Promise<CompletedLock | CompletedHtlcSpend | undefined> {
+    const preview = await assertArtifact(this.dependencies, artifact, artifact.kind, artifact.expected);
+    const wallet = await this.dependencies.wallet(artifact.mintUrl, artifact.unit);
+    if (artifact.kind === "outgoing-lock") this.assertOutgoingOutputs(wallet, preview, artifact.expected);
+    const recovered = await this.dependencies.recover(wallet, preview);
+    if (!recovered) return undefined;
+    return artifact.kind === "outgoing-lock"
+      ? this.completedLock(artifact, preview, { changeProofs: recovered.keep, lockedProofs: recovered.send }, artifact.expected)
+      : this.completedSpend(artifact, recovered.keep);
+  }
+
+  private async completedLock(
+    artifact: PreparedTradeOperation,
+    preview: SwapPreview,
+    completed: { changeProofs: Proof[]; lockedProofs: Proof[] },
+    expected: ExpectedHtlcLock
+  ): Promise<CompletedLock> {
     const unselectedSecrets = new Set((preview.unselectedProofs ?? []).map((proof) => proof.secret));
     const newChangeProofs = completed.changeProofs.filter(
       (proof) => !unselectedSecrets.has(proof.secret)

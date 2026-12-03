@@ -22,6 +22,7 @@ import type {
   TradeSession
 } from "../trade/session.js";
 import { nextCoordinatorAction } from "../trade/coordinator-plan.js";
+import { TradeRecoveryPendingError } from "../trade/model.js";
 
 const GIFT_WRAP_LOOKBACK = 172_800;
 const INBOX_BACKFILL_WATCHDOG_MS = 5_000;
@@ -294,7 +295,7 @@ export class BrowserTradeController {
         actions += 1;
         idlePolls = 0;
       } catch (error) {
-        if (!PEER_WAIT_MESSAGES.has(messageOf(error))) {
+        if (!(error instanceof TradeRecoveryPendingError) && !PEER_WAIT_MESSAGES.has(messageOf(error))) {
           throw error;
         }
         idlePolls += 1;

@@ -410,6 +410,8 @@ interface Harness {
   cashu: {
     prepareOutgoingLock: ReturnType<typeof vi.fn>;
     completeOutgoingLock: ReturnType<typeof vi.fn>;
+    completeClaim: ReturnType<typeof vi.fn>;
+    recoverOperation: ReturnType<typeof vi.fn>;
   };
   wallet: {
     load: ReturnType<typeof vi.fn>;
@@ -457,6 +459,7 @@ function harness(): Harness {
     completeClaim: vi.fn(),
     prepareRefund: vi.fn(),
     completeRefund: vi.fn(),
+    recoverOperation: vi.fn(),
     checkToken: vi.fn()
   };
   const wallet = {
@@ -1135,6 +1138,56 @@ describe("GranolaCoordinatorEffects", () => {
     expect(verified.privateState.transcript.choreography.phase).toBe("settled");
     expect(verified.revision).toBe(session.revision + 1);
     });
+  });
+
+  it.each([true, false])("retains prepared operations during recovery (reserved=%s)", async inputsReserved => {
+    const { effects, cashu, reservations } = harness();
+    reservations.load.mockResolvedValue({ revision: 0, reservations: [] });
+    const current = baseSession();
+    current.privateState.cashuOperation = {
+      operationId: "11111111-1111-4111-8111-111111111114", leg: "base", kind: "outgoing-lock",
+      status: "prepared", preparedAt: NOW - 10, inputsReserved, artifact: preparedOperation(), result: null
+    };
+    current.privateState.legs.base.token = null;
+    const recovered = await effects.applyLocal({ session: current, action: { kind: "enter_recovery" }, now: NOW });
+    expect(recovered.phase).toBe("waiting_base_refund");
+    expect(recovered.privateState.cashuOperation).toBeNull();
+    expect(recovered.privateState.recoveryOperation?.operation).toEqual(current.privateState.cashuOperation);
+    if (inputsReserved) {
+      await expect(effects.performExternal(externalInput({ kind: "recover_cashu_operation" }, recovered)))
+        .rejects.toThrow("waiting for mint evidence");
+      expect(reservations.release).not.toHaveBeenCalled();
+    } else {
+      const cancelled = await effects.performExternal(externalInput({ kind: "recover_cashu_operation" }, recovered));
+      expect(cancelled.privateState.recoveryOperation?.cancelled).toBe(true);
+      expect(reservations.release).toHaveBeenCalledWith(0, {
+        sessionId: current.sessionId, proofSecrets: current.privateState.cashuOperation!.artifact.spentSecrets
+      });
+    }
+    expect(cashu.completeOutgoingLock).not.toHaveBeenCalled();
+    expect(cashu.completeClaim).not.toHaveBeenCalled();
+  });
+
+  it("restores a retained lock result without overwriting an independent refund journal", async () => {
+    const { effects, cashu } = harness();
+    const current = baseSession();
+    current.privateState.recoveryOperation = {
+      operation: {
+        operationId: "11111111-1111-4111-8111-111111111114", leg: "base", kind: "outgoing-lock",
+        status: "prepared", preparedAt: NOW - 10, inputsReserved: true, artifact: preparedOperation(), result: null
+      }, cancelled: false
+    };
+    cashu.recoverOperation.mockResolvedValue({
+      lockedToken: "cashuBrestored-test-marker",
+      change: { mintUrl: current.terms.baseMint, unit: "sat", proofs: [] },
+      summary: { amount: "20", proofCount: 1, fee: "0", commitment: "ab".repeat(32) }
+    });
+    const restored = await effects.performExternal(externalInput({ kind: "recover_cashu_operation" }, current));
+    expect(restored.privateState.recoveryOperation?.operation.status).toBe("completed");
+    expect(restored.privateState.recoveryOperation?.operation.result?.lockedToken).toBe("cashuBrestored-test-marker");
+    expect(restored.privateState.legs.base.token).toBe("cashuBrestored-test-marker");
+    expect(restored.privateState.cashuOperation).toEqual(current.privateState.cashuOperation);
+    expect(cashu.completeOutgoingLock).not.toHaveBeenCalled();
   });
 
   it("persists a redacted validation rejection and leaves recovery selectable", async () => {
