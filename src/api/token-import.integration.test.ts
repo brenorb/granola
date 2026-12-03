@@ -6,6 +6,8 @@ import { TokenImportRepository } from "../storage/token-import-repository.js";
 import { MemoryStorageDriver, WalletRepository } from "../storage/wallet-repository.js";
 import { GranolaApi, QuoteRepository } from "./granola-api.js";
 import { PublicOperationError } from "../core/public-error.js";
+import { ProofReservationRepository } from "../storage/proof-reservation-repository.js";
+import { unreservedPocket } from "../core/proof-reservations.js";
 
 const mintUrl = "https://testnut.cashu.space";
 const keysetId = "00deadbeefcafeee";
@@ -86,6 +88,36 @@ function setup(interruption?: Interruption) {
 }
 
 describe("durable token imports", () => {
+  it("rejects importing trade-reserved inputs before mint submission", async () => {
+    const h = setup();
+    const preview = await h.wallet.prepareSwapToReceive();
+    h.wallet.prepareSwapToReceive.mockResolvedValue(preview);
+    await new ProofReservationRepository(h.driver).reserve(0, {
+      sessionId: "ab".repeat(32), mintUrl, unit: "sat",
+      proofSecrets: preview.inputs.map(proof => proof.secret), reservedAt: 1_800_000_000
+    });
+    await expect(h.api().receiveToken(token)).rejects.toThrow("already reserved");
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+    expect(await new TokenImportRepository(h.driver).pending()).toHaveLength(0);
+  });
+
+  it("excludes a pending import's owned inputs from funding after reload, then releases them at credit", async () => {
+    const h = setup("before mint");
+    const preview = await h.wallet.prepareSwapToReceive();
+    h.wallet.prepareSwapToReceive.mockResolvedValue(preview);
+    const repository = new WalletRepository(h.driver);
+    await repository.save(addProofs(await repository.load(), { mintUrl, unit: "sat",
+      proofs: preview.inputs.map(proof => ({ ...proof, amount: proof.amount.toString() })) }));
+    await expect(h.api().receiveToken(token)).rejects.toBeInstanceOf(PublicOperationError);
+    const wallet = await repository.load();
+    const reservations = await new ProofReservationRepository(h.driver).load();
+    expect(() => unreservedPocket(wallet, reservations, mintUrl, "sat")).toThrow("no unreserved proofs");
+    await h.api().recoverTokenImports();
+    expect((await new ProofReservationRepository(h.driver).load()).reservations).toHaveLength(0);
+    expect(unreservedPocket(await repository.load(), await new ProofReservationRepository(h.driver).load(), mintUrl, "sat").proofs)
+      .toHaveLength(2);
+  });
+
   it.each([undefined, "before mint", "after mint", "local commit", "after commit"] as const)(
     "replaces wallet-owned inputs in a mixed import after %s", async interruption => {
       const h = setup(interruption);

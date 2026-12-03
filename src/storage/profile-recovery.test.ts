@@ -71,7 +71,7 @@ describe("full profile recovery", () => {
       .toBe(getPublicKey(Uint8Array.from(source.session.privateState.nostrPrivateKey.match(/../g)!, part => parseInt(part, 16))));
     expect((await new QuoteRepository(restored).load())[0]!.prepared!.outputs[0]!.blindedMessage.B_).toBe(source.output.blindedMessage.B_);
     expect((await new OrderOutboxRepository(restored).list())[0]!.publication.projection.id).toBe(source.session.offeredProjectionId);
-    expect((await recovery.status())).toMatchObject({ activeTrades: 1, reservedProofs: 1, orderKeys: 1, pendingFunding: 1,
+    expect((await recovery.status())).toMatchObject({ activeTrades: 1, reservedProofs: 2, orderKeys: 1, pendingFunding: 1,
       pendingImports: 1, pendingPublications: 1, walletProofs: 1, canErase: false });
     expect(await restored.get("granola.wallet.v1")).toBeUndefined();
     expect(JSON.stringify(await restored.entries())).not.toContain("offline-recovery-wallet-marker");

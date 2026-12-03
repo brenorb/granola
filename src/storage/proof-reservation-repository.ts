@@ -11,6 +11,7 @@ import type { StorageDriver } from "./wallet-repository.js";
 import { withStorageLock } from "./mutation-lock.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
 import { loadPrivateValue } from "./private-migration.js";
+import { pendingImportReservations } from "./token-import-state.js";
 
 const PROOF_RESERVATIONS_KEY = "granola.proof-reservations.v1";
 const SESSION_ID = /^[0-9a-f]{64}$/;
@@ -70,7 +71,18 @@ export class ProofReservationRepository {
   }
 
   async load(): Promise<ProofReservationState> {
-    return withStorageLock(this.driver, "proof-reservations", () => this.loadUnlocked());
+    return withStorageLock(this.driver, "proof-reservations", async () => this.withImports(await this.loadUnlocked()));
+  }
+
+  private async withImports(state: ProofReservationState): Promise<ProofReservationState> {
+    const allocated = new Set(state.reservations.map(item => item.proofSecret));
+    const imports = (await pendingImportReservations(this.driver)).filter(item => {
+      if (allocated.has(item.proofSecret)) return false;
+      allocated.add(item.proofSecret);
+      return true;
+    });
+    // Legacy overlapping allocations stay recoverable; neither journal is discarded.
+    return { ...state, reservations: [...state.reservations, ...imports] };
   }
 
   private async loadUnlocked(): Promise<ProofReservationState> {
@@ -84,7 +96,13 @@ export class ProofReservationRepository {
     expectedRevision: number,
     input: ReserveProofsInput
   ): Promise<ProofReservationState> {
-    return this.update(expectedRevision, (state) => reserveProofs(state, input));
+    return withStorageLock(this.driver, "bearer-input-allocation", async () => {
+      const pending = new Set((await pendingImportReservations(this.driver)).map(item => item.proofSecret));
+      if (input.proofSecrets.some(secret => pending.has(secret))) {
+        throw new Error("Selected proof is already reserved");
+      }
+      return this.update(expectedRevision, (state) => reserveProofs(state, input));
+    });
   }
 
   async release(
@@ -107,10 +125,10 @@ export class ProofReservationRepository {
         throw new Error("Proof reservation revision changed");
       }
       const next = mutate(current);
-      if (next === current) return current;
+      if (next === current) return this.withImports(current);
       assertState(next);
       await this.encrypted.set(PROOF_RESERVATIONS_KEY, structuredClone(next));
-      return structuredClone(next);
+      return this.withImports(structuredClone(next));
     });
   }
 }

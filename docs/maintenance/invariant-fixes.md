@@ -92,3 +92,12 @@ bearer identity. Regressions cover fresh imports, lost mint responses, and failu
 before and after the atomic wallet commit. Minimal receipts from older, already
 credited imports do not retain the input manifest; historical stale-input repair
 still needs separate handling.
+
+Pending token-import journals also reserve their input secrets. Wallet funding
+selection sees these allocations after reload; direct trade reservations and new
+import checkpoints serialize through one storage allocation lock and reject
+overlap in either order, including matching owner IDs. Derived import allocations
+cannot be released as trade reservations and disappear only when the atomic
+wallet/receipt commit retires their journal. Exact checkpoint retries remain
+available. Tests cover both allocation race orders, reserved-input import rejection
+before mint submission, restored-profile visibility and recovery-to-credit.
