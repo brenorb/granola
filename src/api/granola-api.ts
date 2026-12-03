@@ -181,6 +181,10 @@ export class GranolaApi {
     unit: string;
     amount: string;
   }): Promise<PublicQuote> {
+    return this.wallets.runExclusive(() => this.requestMintUnlocked(input));
+  }
+
+  private async requestMintUnlocked(input: { mintUrl: string; unit: string; amount: string }): Promise<PublicQuote> {
     const quote = await this.cashu.createMintQuote({
       ...input,
       mintUrl: allowedTestMint(input.mintUrl)
@@ -195,6 +199,10 @@ export class GranolaApi {
   }
 
   async claimMint(ref: string): Promise<GranolaState> {
+    return this.wallets.runExclusive(() => this.claimMintUnlocked(ref));
+  }
+
+  private async claimMintUnlocked(ref: string): Promise<GranolaState> {
     const quotes = await this.quotes.load();
     const index = quotes.findIndex((item) => item.ref === ref);
     const stored = quotes[index];
@@ -228,6 +236,10 @@ export class GranolaApi {
   }
 
   async receiveToken(token: string): Promise<GranolaState> {
+    return this.wallets.runExclusive(() => this.receiveTokenUnlocked(token));
+  }
+
+  private async receiveTokenUnlocked(token: string): Promise<GranolaState> {
     const summary = this.cashu.inspectToken(token);
     allowedTestMint(summary.mintUrl);
     return this.imports.runExclusive(async () => {
@@ -287,6 +299,10 @@ export class GranolaApi {
   }
 
   async clearWallet(confirmation: string): Promise<void> {
+    return this.wallets.runExclusive(() => this.clearWalletUnlocked(confirmation));
+  }
+
+  private async clearWalletUnlocked(confirmation: string): Promise<void> {
     if (confirmation !== "DELETE TEST WALLET") {
       throw new Error("Type DELETE TEST WALLET to clear bearer tokens");
     }

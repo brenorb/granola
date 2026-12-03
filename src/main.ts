@@ -5,8 +5,7 @@ import type { GranolaBrowserFacade } from "./sdk.js";
 import { nip19 } from "nostr-tools";
 import {
   hasNativeWebLocks,
-  withOrderOutboxLock,
-  withWalletLock
+  withOrderOutboxLock
 } from "./browser/lock.js";
 import { createPerformanceDebugTimeline } from "./browser/performance-debug.js";
 import { coalesceRefresh } from "./browser/refresh.js";
@@ -55,7 +54,7 @@ const debugTimeline = debugPerformance
   ? createPerformanceDebugTimeline(document, performance)
   : undefined;
 const driver = new IndexedDbStorageDriver(storageNameForProfile(profile));
-const locked = <T>(action: () => Promise<T>): Promise<T> => withWalletLock(profile, action);
+const locked = <T>(action: () => Promise<T>): Promise<T> => walletRepository.runExclusive(action);
 const outboxLocked = <T>(action: () => Promise<T>): Promise<T> =>
   withOrderOutboxLock(profile, action);
 const walletRepository = new WalletRepository(driver);
@@ -363,12 +362,12 @@ const granola: GranolaBrowserFacade = {
   getState: api.getState.bind(api),
   inspectMint: api.inspectMint.bind(api),
   inspectToken: api.inspectToken.bind(api),
-  requestMint: (input) => locked(() => api.requestMint(input)),
-  claimMint: (ref) => locked(() => api.claimMint(ref)),
-  receiveToken: (token) => locked(() => api.receiveToken(token)),
-  recoverTokenImports: () => locked(() => api.recoverTokenImports()),
+  requestMint: api.requestMint.bind(api),
+  claimMint: api.claimMint.bind(api),
+  receiveToken: api.receiveToken.bind(api),
+  recoverTokenImports: api.recoverTokenImports.bind(api),
   createBackup: () => locked(() => api.createBackup()),
-  clearWallet: (confirmation) => locked(() => api.clearWallet(confirmation)),
+  clearWallet: api.clearWallet.bind(api),
   resetProfile: async (confirmation) => {
     if (confirmation !== "RESET GRANOLA PROFILE") {
       throw new Error("Type RESET GRANOLA PROFILE to erase this profile");

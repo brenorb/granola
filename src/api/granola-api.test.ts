@@ -44,6 +44,17 @@ const batch: WalletPocket = {
 };
 
 describe("Granola agent API", () => {
+  it("keeps both direct concurrent quote requests across SDK instances", async () => {
+    const driver = new MemoryStorageDriver();
+    const cashu = fakeCashu();
+    cashu.createMintQuote.mockResolvedValue(quote);
+    const apis = ["first", "second"].map(ref => new GranolaApi(
+      new WalletRepository(driver), new QuoteRepository(driver), cashu, () => ref
+    ));
+    await Promise.all(apis.map(api => api.requestMint({ mintUrl: quote.mintUrl, unit: quote.unit, amount: quote.amount })));
+    expect((await apis[0]!.getState()).quotes.map(item => item.ref)).toEqual(["first", "second"]);
+  });
+
   it("persists mint quotes behind a local reference without exposing quote IDs", async () => {
     const driver = new MemoryStorageDriver();
     const cashu = fakeCashu();
@@ -107,7 +118,10 @@ describe("Granola agent API", () => {
       amount: quote.amount
     });
 
-    await api.claimMint("local-ref");
+    await Promise.all([api.claimMint("local-ref"), new GranolaApi(
+      new WalletRepository(driver), new QuoteRepository(driver), cashu
+    ).claimMint("local-ref")]);
+    expect(cashu.checkAndMint).toHaveBeenCalledTimes(1);
 
     const state = await api.getState();
     expect(state.wallet.balances).toEqual([

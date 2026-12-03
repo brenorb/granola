@@ -8,6 +8,7 @@ import {
 } from "../core/proof-reservations.js";
 import { normalizeMintUrl } from "../core/wallet.js";
 import type { StorageDriver } from "./wallet-repository.js";
+import { withStorageLock } from "./mutation-lock.js";
 
 const PROOF_RESERVATIONS_KEY = "granola.proof-reservations.v1";
 const SESSION_ID = /^[0-9a-f]{64}$/;
@@ -56,8 +57,8 @@ function assertState(value: unknown): asserts value is ProofReservationState {
 }
 
 /**
- * Call mutations while holding the profile's `withWalletLock`. The expected
- * revision rejects stale in-memory decisions within that exclusive boundary.
+ * Revision checks and durable writes share one storage lock, even for direct
+ * callers. Higher-level wallet decisions use the profile operation lock too.
  */
 export class ProofReservationRepository {
   constructor(private readonly driver: StorageDriver) {}
@@ -87,17 +88,19 @@ export class ProofReservationRepository {
     expectedRevision: number,
     mutate: (state: ProofReservationState) => ProofReservationState
   ): Promise<ProofReservationState> {
-    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
-      throw new Error("Expected proof reservation revision is invalid");
-    }
-    const current = await this.load();
-    if (current.revision !== expectedRevision) {
-      throw new Error("Proof reservation revision changed");
-    }
-    const next = mutate(current);
-    if (next === current) return current;
-    assertState(next);
-    await this.driver.set(PROOF_RESERVATIONS_KEY, structuredClone(next));
-    return structuredClone(next);
+    return withStorageLock(this.driver, "proof-reservations", async () => {
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        throw new Error("Expected proof reservation revision is invalid");
+      }
+      const current = await this.load();
+      if (current.revision !== expectedRevision) {
+        throw new Error("Proof reservation revision changed");
+      }
+      const next = mutate(current);
+      if (next === current) return current;
+      assertState(next);
+      await this.driver.set(PROOF_RESERVATIONS_KEY, structuredClone(next));
+      return structuredClone(next);
+    });
   }
 }

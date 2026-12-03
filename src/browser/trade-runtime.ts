@@ -38,8 +38,7 @@ import {
 import { GranolaCoordinatorEffects } from "../trade/effects.js";
 import {
   withTradeSessionLock,
-  withTradeSessionStorageLock,
-  withWalletLock
+  withTradeSessionStorageLock
 } from "./lock.js";
 
 export const TRADE_INBOX_RELAY = "wss://auth.nostr1.com";
@@ -178,7 +177,7 @@ export async function createBrowserTradeRuntime(
     reservations,
     makerIdentity: input.makerIdentity,
     discoveryRelays,
-    withWalletLock: (action) => withWalletLock(input.profile, action),
+    withWalletLock: (action) => input.wallet.runExclusive(action),
     ensureRelayReady
   });
   const coordinator = new TradeCoordinator({

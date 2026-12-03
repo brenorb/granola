@@ -7,6 +7,18 @@ const sessionA = "11".repeat(32);
 const sessionB = "22".repeat(32);
 
 describe("proof reservation repository", () => {
+  it("serializes direct competing reservations across repository instances", async () => {
+    const driver = new MemoryStorageDriver();
+    const repositories = [new ProofReservationRepository(driver), new ProofReservationRepository(driver)];
+    const results = await Promise.allSettled(repositories.map((repository, index) => repository.reserve(0, {
+      sessionId: index === 0 ? sessionA : sessionB,
+      mintUrl: "https://mint.example", unit: "sat", proofSecrets: [`synthetic-${index}`], reservedAt: 1_800_000_000
+    })));
+    expect(results.map(result => result.status)).toEqual(["fulfilled", "rejected"]);
+    expect((await repositories[0]!.load()).reservations).toHaveLength(1);
+    expect((results[1] as PromiseRejectedResult).reason.message).toMatch(/revision changed/i);
+  });
+
   it("persists reservations and rejects a stale CAS revision under the wallet lock", async () => {
     const repository = new ProofReservationRepository(new MemoryStorageDriver());
     const firstRead = await repository.load();

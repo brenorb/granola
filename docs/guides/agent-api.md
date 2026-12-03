@@ -22,6 +22,14 @@ Workspace names are 1–32 lowercase letters, numbers, or hyphens. Each
 workspace gets a separate IndexedDB database. A workspace is not a protocol
 role, and mutations sharing it are serialized with the Web Locks API.
 
+Direct `GranolaApi` instances serialize funding, claims, imports and clearing
+inside the SDK. Trade effects share the wallet repository's operation lock.
+Repository saves also check revisions under a storage lock, so stale snapshots
+must be reloaded and recomputed. Custom persistent `StorageDriver` adapters must
+provide the same `coordinationKey` for connections to the same backing store;
+the built-in IndexedDB driver supplies it automatically. Browser writes require
+Web Locks, including when using the SDK directly.
+
 ## Methods
 
 These are individual API examples, not a script to execute from top to bottom.

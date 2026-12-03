@@ -8,6 +8,22 @@ import {
 } from "./wallet-repository.js";
 
 describe("wallet repository", () => {
+  it("rejects stale direct saves instead of overwriting a concurrent credit", async () => {
+    const driver = new MemoryStorageDriver();
+    const repositories = [new WalletRepository(driver), new WalletRepository(driver)];
+    const inputs = await Promise.all(repositories.map(repository => repository.load()));
+    const states = inputs.map((state, index) => addProofs(state, {
+      mintUrl: "https://mint.test", unit: "sat",
+      proofs: [{ amount: "1", id: "keyset", secret: `synthetic-${index}`, C: "synthetic-signature" }]
+    }));
+    const results = await Promise.allSettled(repositories.map((repository, index) => repository.save(states[index]!)));
+    expect(results.map(result => result.status)).toEqual(["fulfilled", "rejected"]);
+    expect((await repositories[0]!.load()).pockets[0]!.proofs[0]!.secret).toBe("synthetic-0");
+    // Exact retries are safe; different content at that revision is not.
+    await expect(repositories[1]!.save(states[0]!)).resolves.toBeUndefined();
+    await expect(repositories[1]!.save(states[1]!)).rejects.toThrow("revision changed");
+  });
+
   it.each(["pocket", "proof", "unit", "mint", "id", "secret", "C"] as const)(
     "rejects noncanonical or duplicate %s identities on save and load", async field => {
       const driver = new MemoryStorageDriver();

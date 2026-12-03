@@ -1,8 +1,12 @@
 import { assertWalletState, createEmptyWallet, type WalletState } from "../core/wallet.js";
+import { canonicalJson } from "../core/canonical-json.js";
+import { withStorageLock } from "./mutation-lock.js";
 
 const WALLET_KEY = "granola.wallet.v1";
 
 export interface StorageDriver {
+  /** Same value for every connection to one persistent backing store. */
+  readonly coordinationKey?: string;
   readonly invalidationSignal?: AbortSignal;
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
@@ -19,6 +23,17 @@ export interface AtomicStorageDriver extends StorageDriver {
 export class WalletRepository {
   constructor(private readonly driver: StorageDriver) {}
 
+  runExclusive<T>(action: () => Promise<T>): Promise<T> {
+    return withStorageLock(this.driver, "wallet-operation", action);
+  }
+
+  private async assertNext(state: WalletState): Promise<void> {
+    assertWalletState(state);
+    const current = await this.load();
+    if (state.revision === current.revision && canonicalJson(state) === canonicalJson(current)) return;
+    if (state.revision !== current.revision + 1) throw new Error("Wallet revision changed; reload before retrying");
+  }
+
   async load(): Promise<WalletState> {
     const stored = await this.driver.get(WALLET_KEY);
     if (stored === undefined || stored === null) return createEmptyWallet();
@@ -27,8 +42,10 @@ export class WalletRepository {
   }
 
   async save(state: WalletState): Promise<void> {
-    assertWalletState(state);
-    await this.driver.set(WALLET_KEY, structuredClone(state));
+    return withStorageLock(this.driver, "wallet-commit", async () => {
+      await this.assertNext(state);
+      await this.driver.set(WALLET_KEY, structuredClone(state));
+    });
   }
 
   async saveAlongside(
@@ -37,12 +54,14 @@ export class WalletRepository {
     entry: StorageEntry
   ): Promise<void> {
     if (driver !== this.driver) throw new Error("Wallet and funding quotes must share storage");
-    assertWalletState(state);
-    await driver.setMany([[WALLET_KEY, state], entry]);
+    return withStorageLock(this.driver, "wallet-commit", async () => {
+      await this.assertNext(state);
+      await driver.setMany([[WALLET_KEY, state], entry]);
+    });
   }
 
   async clear(): Promise<void> {
-    await this.driver.delete(WALLET_KEY);
+    await withStorageLock(this.driver, "wallet-commit", () => this.driver.delete(WALLET_KEY));
   }
 }
 
@@ -68,6 +87,7 @@ export class MemoryStorageDriver implements AtomicStorageDriver {
 }
 
 export class IndexedDbStorageDriver implements AtomicStorageDriver {
+  readonly coordinationKey: string;
   private database: Promise<IDBDatabase> | undefined;
   private readonly invalidation = new AbortController();
   readonly invalidationSignal = this.invalidation.signal;
@@ -81,7 +101,7 @@ export class IndexedDbStorageDriver implements AtomicStorageDriver {
   constructor(
     private readonly databaseName = "granola-wallet",
     private readonly storeName = "private-wallet"
-  ) {}
+  ) { this.coordinationKey = JSON.stringify([databaseName, storeName]); }
 
   private open(): Promise<IDBDatabase> {
     this.invalidationSignal.throwIfAborted();
