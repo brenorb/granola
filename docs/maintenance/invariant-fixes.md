@@ -53,6 +53,14 @@ release capacity; no durable message cursor or financial journal advances from
 these hints. Signature verification uses a fresh snapshot before ID deduplication.
 Count/byte/recipient overflow and forged-cache-flag regressions exercise the path.
 
+Mint polling retains the latest eight observations per leg, including repeated or
+oscillating UNSPENT/PENDING responses. A rolling update must preserve the exact
+previous tail; SPENT state, witness commitment and proof count cannot change.
+Legacy larger histories remain readable and compact on the next observation;
+unchanged legacy histories do not block other recovery updates. Regressions cover
+100 effect polls, encrypted save/reload through multiple window rotations, legacy
+compaction, and rejection of retained-history/SPENT-evidence rewrites.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,

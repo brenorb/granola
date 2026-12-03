@@ -11,6 +11,7 @@ import type {
 import type { WalletState } from "../core/wallet.js";
 import type { NostrTradeTransport } from "../nostr/trade-transport.js";
 import { createInboxList } from "../nostr/inbox.js";
+import { RESOURCE_LIMITS } from "../core/resource-limits.js";
 import {
   createProjectionTemplate,
   parseProjectionEvent,
@@ -414,6 +415,7 @@ interface Harness {
     completeOutgoingLock: ReturnType<typeof vi.fn>;
     completeClaim: ReturnType<typeof vi.fn>;
     recoverOperation: ReturnType<typeof vi.fn>;
+    observeSpentInternal: ReturnType<typeof vi.fn>;
   };
   wallet: {
     load: ReturnType<typeof vi.fn>;
@@ -462,6 +464,7 @@ function harness(): Harness {
     prepareRefund: vi.fn(),
     completeRefund: vi.fn(),
     recoverOperation: vi.fn(),
+    observeSpentInternal: vi.fn(),
     checkToken: vi.fn()
   };
   const wallet = {
@@ -559,6 +562,22 @@ async function takerAwaitingFillVerification(): Promise<{
 }
 
 describe("GranolaCoordinatorEffects", () => {
+  it("keeps repeated and oscillating mint polls bounded while retaining fresh evidence", async () => {
+    const { effects, cashu } = harness();
+    let current = baseSession();
+    current.privateState.legs.base.token = "offline-locked-token";
+    current.evidence.legs.base.tokenCommitment = "01".repeat(32);
+    for (let i = 0; i < 100; i++) {
+      const status = i % 2 === 0 ? "UNSPENT" : "PENDING";
+      cashu.observeSpentInternal.mockResolvedValueOnce({ status, proofCount: 2 });
+      current = await effects.performExternal({ ...externalInput({ kind: "observe_base" }, current), now: NOW + i });
+      expect(current.privateState.legs.base.observations.length).toBeLessThanOrEqual(RESOURCE_LIMITS.mintObservations);
+      expect(current.privateState.legs.base.observations.at(-1)).toMatchObject({ state: status, observedAt: NOW + i });
+      expect(current.evidence.legs.base).toMatchObject({ mintState: status, observedAt: NOW + i });
+    }
+    expect(current.privateState.legs.base.observations).toHaveLength(RESOURCE_LIMITS.mintObservations);
+    expect(cashu.observeSpentInternal).toHaveBeenCalledTimes(100);
+  });
   it("hashes outgoing terms while inbox discovery is pending", async () => {
     const { effects, nostr } = harness();
     let release!: (value: { event: null; eventId: null; relays: string[] }) => void;

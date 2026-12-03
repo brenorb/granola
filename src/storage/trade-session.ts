@@ -1,4 +1,5 @@
-import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT, boundedUrlText } from "../core/resource-limits.js";
+import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS, ResourceLimitError, boundedUrlText } from "../core/resource-limits.js";
+import { extendsMintObservations } from "../trade/mint-observations.js";
 import { getPubKeyFromPrivKey, verifyHTLCHash } from "@cashu/cashu-ts";
 import { getEventHash, getPublicKey, verifyEvent } from "nostr-tools";
 
@@ -726,6 +727,8 @@ function validatePrivateLeg(value: unknown): asserts value is PrivateLegJournal 
         (item.observedAt as number) < 0 ||
         (previous !== undefined &&
           (item.observedAt as number) < (previous.observedAt as number)) ||
+        (previous?.state === "SPENT" && (item.state !== "SPENT" ||
+          item.proofCount !== previous.proofCount || item.witnessCommitment !== previous.witnessCommitment)) ||
         typeof item.state !== "string" || !MINT_STATES.has(item.state) ||
         !Number.isSafeInteger(item.proofCount) || (item.proofCount as number) < 1 ||
         !(item.witnessCommitment === null ||
@@ -1959,17 +1962,25 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
 
   for (const leg of ["base", "quote"] as const) {
     if (
-      !isPrefix(
+      !extendsMintObservations(
         current.privateState.legs[leg].observations,
         next.privateState.legs[leg].observations
       ) ||
       (current.evidence.legs[leg].mintState === "SPENT" &&
-        next.evidence.legs[leg].mintState !== "SPENT")
+        (next.evidence.legs[leg].mintState !== "SPENT" ||
+          next.evidence.legs[leg].proofCount !== current.evidence.legs[leg].proofCount ||
+          next.evidence.legs[leg].spendCommitment !== current.evidence.legs[leg].spendCommitment))
     ) throw new Error(`Trade ${leg} mint evidence regressed`);
   }
 }
 
 export type TradeSessionExclusiveRunner = <T>(action: () => Promise<T>) => Promise<T>;
+
+function assertInitialObservationBudget(session: TradeSession): void {
+  if ([session.privateState.legs.base, session.privateState.legs.quote].some(
+    leg => leg.observations.length > RESOURCE_LIMITS.mintObservations
+  )) throw new ResourceLimitError();
+}
 
 const withDefaultTradeSessionLock: TradeSessionExclusiveRunner = async <T>(
   action: () => Promise<T>
@@ -2072,6 +2083,7 @@ export class TradeSessionRepository {
       if (store.sessions.some((item) => item.sessionId === session.sessionId)) {
         throw new Error("Taker start session identity already exists");
       }
+      assertInitialObservationBudget(session);
       store.sessions.push(structuredClone(session));
       store.takerStarts.push({
         ...structuredClone(intent),
@@ -2108,6 +2120,7 @@ export class TradeSessionRepository {
       if (competing !== undefined) {
         throw new Error("Order is already being taken by another trader");
       }
+      assertInitialObservationBudget(session);
       store.sessions.push(structuredClone(session));
       assertTradeSessionStore(store);
       await this.driver.set(TRADE_SESSIONS_KEY, store);
@@ -2126,6 +2139,7 @@ export class TradeSessionRepository {
         if (expectedRevision !== null || session.revision !== 0) {
           throw new Error("Trade session creation requires revision zero");
         }
+        assertInitialObservationBudget(session);
         sessions.push(structuredClone(session));
       } else {
         if (expectedRevision === null) throw new Error("Trade session already exists");

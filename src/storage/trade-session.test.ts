@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { createOrderState, type OrderRecord } from "../order/model.js";
 import { publicTradeView, type TradeSession } from "../trade/session.js";
 import type { GranolaTradeMessage } from "../trade/messages.js";
+import { appendMintObservation } from "../trade/mint-observations.js";
+import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
 import {
   createTakerSession,
   type SessionFactoryEntropy
@@ -429,6 +431,65 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
+  it("persists a bounded rolling observation window without allowing retained evidence to change", async () => {
+    const raw = new MemoryStorageDriver();
+    const repository = new TradeSessionRepository(raw);
+    let current = structuredClone(session);
+    await repository.save(current, null);
+    for (let i = 0; i < RESOURCE_LIMITS.mintObservations * 4; i++) {
+      const next = structuredClone(current);
+      next.revision++; next.updatedAt++;
+      const observation = { observedAt: next.updatedAt, state: i % 2 === 0 ? "UNSPENT" as const : "PENDING" as const,
+        proofCount: 2, witnessCommitment: null };
+      next.privateState.legs.base.observations = appendMintObservation(current.privateState.legs.base.observations, observation);
+      Object.assign(next.evidence.legs.base, { mintState: observation.state, observedAt: observation.observedAt });
+      await repository.save(next, current.revision);
+      current = (await new TradeSessionRepository(raw).get(next.sessionId))!;
+      expect(current.privateState.legs.base.observations.length).toBeLessThanOrEqual(RESOURCE_LIMITS.mintObservations);
+      expect(current.evidence.legs.base.observedAt).toBe(next.updatedAt);
+    }
+    const tampered = structuredClone(current);
+    tampered.revision++; tampered.updatedAt++;
+    tampered.privateState.legs.base.observations[0]!.proofCount++;
+    await expect(repository.save(tampered, current.revision)).rejects.toThrow("mint evidence regressed");
+    expect(await repository.get(current.sessionId)).toEqual(current);
+  });
+
+  it("keeps oversized legacy observation journals readable and compacts on the next recovery poll", async () => {
+    const raw = new MemoryStorageDriver();
+    const legacy = structuredClone(session);
+    legacy.privateState.legs.base.observations = Array.from({ length: 100 }, () => ({ ...legacy.privateState.legs.base.observations[0]! }));
+    await expect(new TradeSessionRepository(new MemoryStorageDriver()).save(legacy, null)).rejects.toThrow(ResourceLimitError);
+    await raw.set("granola.trade-sessions.v2", [legacy]);
+    const repository = new TradeSessionRepository(raw);
+    const restored = (await repository.get(legacy.sessionId))!;
+    expect(restored.privateState.legs.base.observations).toHaveLength(100);
+    const next = structuredClone(restored);
+    next.revision++; next.updatedAt++;
+    const observation = { observedAt: next.updatedAt, state: "PENDING" as const, proofCount: 2, witnessCommitment: null };
+    next.privateState.legs.base.observations = appendMintObservation(restored.privateState.legs.base.observations, observation);
+    Object.assign(next.evidence.legs.base, { mintState: "PENDING", observedAt: next.updatedAt });
+    await repository.save(next, restored.revision);
+    expect(await new TradeSessionRepository(raw).get(next.sessionId)).toEqual(next);
+    expect(next.privateState.legs.base.observations).toHaveLength(RESOURCE_LIMITS.mintObservations);
+  });
+
+  it("keeps SPENT witness and proof-count evidence immutable across later observations", async () => {
+    const repository = new TradeSessionRepository(new MemoryStorageDriver());
+    const spent = structuredClone(session);
+    const observation = { observedAt: spent.updatedAt, state: "SPENT" as const, proofCount: 2, witnessCommitment: "12".repeat(32) };
+    spent.privateState.legs.base.observations = appendMintObservation(spent.privateState.legs.base.observations, observation);
+    Object.assign(spent.evidence.legs.base, { mintState: "SPENT", observedAt: spent.updatedAt, spendCommitment: observation.witnessCommitment });
+    await repository.save(spent, null);
+    for (const change of [{ witnessCommitment: "13".repeat(32) }, { proofCount: 3 }]) {
+      const next = structuredClone(spent);
+      next.revision++; next.updatedAt++;
+      const changed = { ...observation, ...change, observedAt: next.updatedAt };
+      next.privateState.legs.base.observations = appendMintObservation(spent.privateState.legs.base.observations, changed);
+      Object.assign(next.evidence.legs.base, { observedAt: next.updatedAt, proofCount: changed.proofCount, spendCommitment: changed.witnessCommitment });
+      await expect(repository.save(next, spent.revision)).rejects.toThrow(/observations|regressed/);
+    }
+  });
   it("migrates legacy session recovery material on read and removes its plaintext copy", async () => {
     const raw = new MemoryStorageDriver();
     const candidate = await revisionZeroTaker();

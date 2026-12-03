@@ -16,7 +16,8 @@ export const RESOURCE_LIMITS = Object.freeze({
   containerItems: 4096,
   stringBytes: 64 * 1024,
   privateStoreBytes: 8 * 1024 * 1024,
-  sessionBytes: 512 * 1024
+  sessionBytes: 512 * 1024,
+  mintObservations: 8
 });
 
 /** Financial integers and protocol counters only; private scalars/hashes have separate schemas. */

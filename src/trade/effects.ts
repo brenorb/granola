@@ -78,6 +78,7 @@ import { parseProjectionEvent } from "../order/events.js";
 import { canonicalJson } from "../core/canonical-json.js";
 import { projectedLockToken } from "../cashu/trade-client.js";
 import { assertTradeMessageCapacity } from "./message-capacity.js";
+import { appendMintObservation } from "./mint-observations.js";
 
 type WithWalletLock = <T>(action: () => Promise<T>) => Promise<T>;
 
@@ -1579,15 +1580,12 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
         ...validated.privateState.legs[leg],
         token: body.cashu_token,
         expected,
-        observations: [
-          ...validated.privateState.legs[leg].observations,
-          {
-            observedAt: now,
-            state: "UNSPENT",
-            proofCount: summary.proofCount,
-            witnessCommitment: null
-          }
-        ]
+        observations: appendMintObservation(validated.privateState.legs[leg].observations, {
+          observedAt: now,
+          state: "UNSPENT",
+          proofCount: summary.proofCount,
+          witnessCommitment: null
+        })
       };
       validated.evidence.legs[leg] = {
         ...validated.evidence.legs[leg],
@@ -1894,7 +1892,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       const leg = operation.leg;
       const tokenCommitment = await this.commitment(completed.lockedToken);
       next.privateState.legs[leg].token = completed.lockedToken;
-      next.privateState.legs[leg].observations.push({
+      next.privateState.legs[leg].observations = appendMintObservation(next.privateState.legs[leg].observations, {
         observedAt: now,
         state: "UNSPENT",
         proofCount: completed.summary.proofCount,
@@ -1975,7 +1973,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       );
     }
     const next = bump(session, now);
-    next.privateState.legs[leg].observations.push({
+    next.privateState.legs[leg].observations = appendMintObservation(next.privateState.legs[leg].observations, {
       observedAt: now,
       state: observed.status as PersistedMintState,
       proofCount: observed.proofCount,
