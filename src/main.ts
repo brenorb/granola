@@ -362,6 +362,7 @@ const granola: GranolaBrowserFacade = {
   requestMint: (input) => locked(() => api.requestMint(input)),
   claimMint: (ref) => locked(() => api.claimMint(ref)),
   receiveToken: (token) => locked(() => api.receiveToken(token)),
+  recoverTokenImports: () => locked(() => api.recoverTokenImports()),
   createBackup: () => locked(() => api.createBackup()),
   clearWallet: (confirmation) => locked(() => api.clearWallet(confirmation)),
   resetProfile: async (confirmation) => {
@@ -690,6 +691,7 @@ resetProfileButton.addEventListener("click", () => {
 });
 
 void Promise.all([
+  granola.recoverTokenImports().then(() => refresh()),
   refresh(),
   refreshOrderBook(),
   refreshPendingPublications(),

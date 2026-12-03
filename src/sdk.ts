@@ -21,6 +21,7 @@ export interface GranolaBrowserFacade {
   requestMint: GranolaApi["requestMint"];
   claimMint: GranolaApi["claimMint"];
   receiveToken: GranolaApi["receiveToken"];
+  recoverTokenImports: GranolaApi["recoverTokenImports"];
   createBackup: GranolaApi["createBackup"];
   clearWallet: GranolaApi["clearWallet"];
   resetProfile: (confirmation: string) => Promise<void>;

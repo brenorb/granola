@@ -5,8 +5,9 @@ import type {
   PreparedMintIssuance,
   TokenSummary
 } from "../cashu/client.js";
+import { tokenFingerprint, type TokenReceiveCheckpoint } from "../cashu/client.js";
+import { TokenImportRepository } from "../storage/token-import-repository.js";
 import {
-  addProofs,
   getWalletView,
   normalizeMintUrl,
   type WalletPocket,
@@ -68,7 +69,7 @@ export interface CashuPort {
     batch?: WalletPocket;
   }>;
   inspectToken(token: string): TokenSummary;
-  receiveToken(token: string): Promise<WalletPocket>;
+  receiveToken(token: string, checkpoint: TokenReceiveCheckpoint): Promise<WalletPocket>;
   encodeToken(pocket: WalletPocket, memo?: string): string;
 }
 
@@ -119,6 +120,8 @@ function assertStoredQuotes(value: unknown): asserts value is StoredQuote[] {
 export class QuoteRepository {
   constructor(private readonly driver: AtomicStorageDriver) {}
 
+  tokenImports(): TokenImportRepository { return new TokenImportRepository(this.driver); }
+
   async load(): Promise<StoredQuote[]> {
     const value = await this.driver.get(QUOTE_KEY);
     if (value === undefined || value === null) return [];
@@ -146,12 +149,13 @@ export class QuoteRepository {
 }
 
 export class GranolaApi {
+  private readonly imports: TokenImportRepository;
   constructor(
     private readonly wallets: WalletRepository,
     private readonly quotes: QuoteRepository,
     private readonly cashu: CashuPort,
     private readonly createRef: () => string = () => crypto.randomUUID()
-  ) {}
+  ) { this.imports = quotes.tokenImports(); }
 
   async getState(): Promise<GranolaState> {
     const [wallet, quotes] = await Promise.all([
@@ -226,9 +230,34 @@ export class GranolaApi {
   async receiveToken(token: string): Promise<GranolaState> {
     const summary = this.cashu.inspectToken(token);
     allowedTestMint(summary.mintUrl);
-    const batch = await this.cashu.receiveToken(token);
-    const wallet = addProofs(await this.wallets.load(), batch);
-    await this.wallets.save(wallet);
+    return this.imports.runExclusive(async () => {
+      const id = await tokenFingerprint(token);
+      const stored = await this.imports.get(id);
+      if (stored?.status === "credited") return this.getState();
+      const batch = await this.cashu.receiveToken(token, {
+        ...(stored?.status === "prepared" ? { prepared: stored.prepared } : {}),
+        savePrepared: prepared => this.imports.savePrepared(id, token, prepared)
+      });
+      const pending = await this.imports.get(id);
+      const amount = batch.proofs.reduce((sum, proof) => sum + BigInt(proof.amount), 0n).toString();
+      if (pending?.status !== "prepared" || batch.mintUrl !== summary.mintUrl || batch.unit !== summary.unit ||
+        amount !== pending.prepared.preview.amount) {
+        throw new Error("Token import result does not match its durable checkpoint");
+      }
+      const wallet = reconcileExactProofOutputs(await this.wallets.load(), batch);
+      await this.imports.credit(id, this.wallets, wallet);
+      return this.getState();
+    });
+  }
+
+  /** Resume from private checkpoints without asking the user for the old token. */
+  async recoverTokenImports(): Promise<GranolaState> {
+    let pending = 0;
+    for (const record of await this.imports.pending()) {
+      try { await this.receiveToken(record.token); }
+      catch { pending++; }
+    }
+    if (pending) throw new Error("Some token imports are still pending; retry token import recovery");
     return this.getState();
   }
 
@@ -261,6 +290,7 @@ export class GranolaApi {
     if (confirmation !== "DELETE TEST WALLET") {
       throw new Error("Type DELETE TEST WALLET to clear bearer tokens");
     }
-    await Promise.all([this.wallets.clear(), this.quotes.clear()]);
+    if ((await this.imports.pending()).length) throw new Error("Recover pending token imports before clearing the wallet");
+    await Promise.all([this.wallets.clear(), this.quotes.clear(), this.imports.clear()]);
   }
 }

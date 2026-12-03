@@ -19,6 +19,7 @@ import {
   type WalletPocket
 } from "../core/wallet.js";
 import { loadMintWallet } from "./mint-wallet.js";
+import { deserializeSwapPreview, serializeSwapPreview, type SerializedSwapPreview } from "./htlc.js";
 
 export interface Bolt11Capability {
   unit: string;
@@ -82,6 +83,25 @@ export interface TokenSummary {
   unit: string;
   amount: string;
   memo?: string;
+}
+
+/** Private exact-output checkpoint; never expose through the browser facade. */
+export interface PreparedTokenReceive {
+  version: 1;
+  tokenHash: string;
+  mintUrl: string;
+  unit: string;
+  preview: SerializedSwapPreview;
+}
+
+export interface TokenReceiveCheckpoint {
+  prepared?: PreparedTokenReceive;
+  savePrepared(prepared: PreparedTokenReceive): Promise<void>;
+}
+
+export async function tokenFingerprint(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token.trim()));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function amountString(value: unknown): string {
@@ -356,11 +376,57 @@ export class CashuClient {
     };
   }
 
-  async receiveToken(token: string): Promise<WalletPocket> {
+  async receiveToken(token: string, checkpoint: TokenReceiveCheckpoint): Promise<WalletPocket> {
     const summary = this.inspectToken(token);
     const wallet = await this.wallet(summary.mintUrl, summary.unit);
-    const requireDleq = wallet.getMintInfo().isSupported(12).supported;
-    const proofs = await wallet.receive(token.trim(), { requireDleq });
+    const tokenHash = await tokenFingerprint(token);
+    let prepared = checkpoint.prepared;
+    if (!prepared) {
+      const requireDleq = wallet.getMintInfo().isSupported(12).supported;
+      const preview = await wallet.prepareSwapToReceive(token.trim(), { requireDleq });
+      prepared = { version: 1, tokenHash, mintUrl: summary.mintUrl, unit: summary.unit, preview: serializeSwapPreview(preview) };
+      await checkpoint.savePrepared(prepared);
+    }
+    if (prepared.version !== 1 || prepared.tokenHash !== tokenHash ||
+      prepared.mintUrl !== summary.mintUrl || prepared.unit !== summary.unit) {
+      throw new Error("Prepared token import does not match the token");
+    }
+    const preview = deserializeSwapPreview(prepared.preview);
+    const outputs = preview.keepOutputs ?? [];
+    if (outputs.length === 0 || (preview.sendOutputs?.length ?? 0) !== 0 ||
+      new Set(outputs.map(output => output.blindedMessage.B_)).size !== outputs.length ||
+      outputs.some(output => output.blindedMessage.id !== preview.keysetId) ||
+      OutputData.sumOutputAmounts(outputs).toString() !== preview.amount.toString() ||
+      preview.inputs.reduce((sum, proof) => sum + BigInt(proof.amount.toString()), 0n).toString() !== summary.amount ||
+      BigInt(preview.amount.toString()) + BigInt(preview.fees.toString()) !== BigInt(summary.amount)) {
+      throw new Error("Prepared token import outputs do not match its inputs");
+    }
+    let proofs: Proof[] | undefined;
+    if (checkpoint.prepared) {
+      const restored = await wallet.mint.restore({ outputs: outputs.map(output => output.blindedMessage) });
+      if (restored.outputs.length !== 0 || restored.signatures.length !== 0) {
+        if (restored.outputs.length !== outputs.length || restored.signatures.length !== outputs.length ||
+          new Set(restored.outputs.map(output => output.B_)).size !== outputs.length) {
+          throw new Error("Token import restore returned partial or duplicate outputs");
+        }
+        const signatures = new Map(restored.outputs.map((output, index) => [output.B_, { output, signature: restored.signatures[index] }]));
+        proofs = outputs.map(output => {
+          const restored = signatures.get(output.blindedMessage.B_);
+          const signature = restored?.signature;
+          if (!signature || restored?.output.id !== output.blindedMessage.id ||
+            restored.output.amount.toString() !== output.blindedMessage.amount.toString() ||
+            signature.id !== preview.keysetId ||
+            signature.amount.toString() !== output.blindedMessage.amount.toString()) {
+            throw new Error("Token import restore returned different outputs");
+          }
+          return output.toProof(signature, wallet.keyChain.getKeyset(signature.id));
+        });
+      }
+    }
+    proofs ??= (await wallet.completeSwap(preview)).keep;
+    if (proofs.reduce((sum, proof) => sum + BigInt(proof.amount.toString()), 0n).toString() !== preview.amount.toString()) {
+      throw new Error("Token import returned an incorrect credit amount");
+    }
     return {
       mintUrl: summary.mintUrl,
       unit: summary.unit,

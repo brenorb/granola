@@ -41,6 +41,7 @@ const quote = await window.granola.requestMint({
 const next = await window.granola.claimMint(quote.ref);
 
 await window.granola.receiveToken("cashuB...");
+await window.granola.recoverTokenImports();
 
 const makerKeys = await window.granola.getMakerPublicKeys();
 const { book, rejected } = await window.granola.getOrderBook();
@@ -85,6 +86,22 @@ Never convert these strings through JavaScript `number` when exactness matters.
 counts, denominations, and keyset IDs. It never returns proof secrets, curve
 points, encoded tokens, or mint quote IDs. A returned quote has a local `ref`;
 use that reference with `claimMint`.
+
+`receiveToken` persists an encrypted checkpoint containing its exact inputs and
+blinded outputs before submitting the mint swap. The wallet proofs and import
+completion receipt commit atomically. Retrying the same token reuses this
+checkpoint; retrying a completed import cannot credit it twice or resurrect
+proofs subsequently spent. Reload automatically attempts pending imports, and
+`recoverTokenImports()` retries them without needing the original token again.
+Partial, duplicate or mismatched mint restores stay pending. These operations
+require the saved profile key/data and the mint's exact-output restore support.
+`clearWallet` refuses to erase a pending import's recovery checkpoint.
+
+Custom `CashuPort.receiveToken` implementations must accept the checkpoint
+argument, persist preparation through `savePrepared` before spending, and reuse
+`checkpoint.prepared` on retry. The API rejects results without a matching
+durable checkpoint. Source-level consumers should keep wallet operations under
+their shared profile wallet lock; import requests also serialize with each other.
 
 `createBackup()` is the deliberate exception: its encoded tokens are spendable
 bearer instruments. Do not log, paste, publish, or commit its return value.

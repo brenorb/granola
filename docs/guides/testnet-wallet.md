@@ -20,8 +20,10 @@ Granola’s browser wallet is a test harness, not a production wallet.
   actions still work. Do not open the same wallet profile in another tab until
   Web Locks is available; cross-tab serialization cannot be provided by the
   fallback.
-- A crash after a mint accepts outputs but before IndexedDB saves them can lose
-  fake proofs. This prototype does not claim crash-safe issuance.
+- Funding and token imports persist exact output preparation before spending or
+  issuance. Imports commit wallet credit and completion receipts atomically,
+  and reload attempts saved pending imports. Recovery requires intact profile
+  data/keys and mint restore support; deleting the profile removes that ability.
 
 Use `?wallet=maker` and `?wallet=taker` for two isolated actors. Use a browser
 with Web Locks for workflows that open the same profile in multiple tabs.

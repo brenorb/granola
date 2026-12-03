@@ -1,0 +1,147 @@
+import { Amount, OutputData, type SwapPreview, type Proof } from "@cashu/cashu-ts";
+import { describe, expect, it, vi } from "vitest";
+import { CashuClient, type TokenSummary } from "../cashu/client.js";
+import { replaceProofs } from "../core/wallet.js";
+import { TokenImportRepository } from "../storage/token-import-repository.js";
+import { MemoryStorageDriver, WalletRepository } from "../storage/wallet-repository.js";
+import { GranolaApi, QuoteRepository } from "./granola-api.js";
+
+const mintUrl = "https://testnut.cashu.space";
+const keysetId = "00deadbeefcafeee";
+const generator = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+const summary: TokenSummary = { mintUrl, unit: "sat", amount: "500" };
+const token = "cashuBoffline-nonspendable-import-marker";
+type Interruption = "checkpoint" | "before mint" | "after mint" | "local commit" | "after commit";
+
+function setup(interruption?: Interruption) {
+  const driver = new MemoryStorageDriver();
+  const keyset = { id: keysetId, keys: { "250": generator } };
+  let interrupted = false;
+  let issued: NonNullable<SwapPreview["keepOutputs"]> | undefined;
+  let badRestore: "partial" | "duplicate" | "wrong amount" | undefined;
+  const savedOutputs: string[][] = [];
+  const toProof = (output: NonNullable<SwapPreview["keepOutputs"]>[number]): Proof =>
+    output.toProof({ id: keysetId, amount: output.blindedMessage.amount, C_: output.blindedMessage.B_ }, keyset);
+  const originalSet = driver.set.bind(driver);
+  vi.spyOn(driver, "set").mockImplementation(async (key, value) => {
+    if (interruption === "checkpoint" && key.includes(".data.") && !interrupted) {
+      interrupted = true;
+      throw new Error("Simulated checkpoint interruption");
+    }
+    return originalSet(key, value);
+  });
+  const originalCommit = driver.setMany.bind(driver);
+  vi.spyOn(driver, "setMany").mockImplementation(async entries => {
+    if (!interrupted && entries.length === 2 && (interruption === "local commit" || interruption === "after commit")) {
+      interrupted = true;
+      if (interruption === "after commit") await originalCommit(entries);
+      throw new Error("Simulated wallet commit interruption");
+    }
+    return originalCommit(entries);
+  });
+  const wallet = {
+    getMintInfo: () => ({ isSupported: () => ({ supported: true }) }),
+    prepareSwapToReceive: vi.fn(async () => ({
+      amount: Amount.from(500), fees: Amount.from(0), keysetId,
+      inputs: [{ amount: Amount.from(500), id: keysetId, secret: crypto.randomUUID(), C: generator }],
+      keepOutputs: [OutputData.createSingleRandomData(250, keysetId), OutputData.createSingleRandomData(250, keysetId)]
+    })),
+    completeSwap: vi.fn(async (preview: SwapPreview) => {
+      const checkpoint = (await new TokenImportRepository(driver).pending())[0];
+      // Compare only public blinded points; assertion failures cannot print secrets.
+      const points = preview.keepOutputs!.map(output => output.blindedMessage.B_);
+      expect(checkpoint?.prepared.preview.keepOutputs?.map(output => output.blindedMessage.B_)).toEqual(points);
+      savedOutputs.push(points);
+      if (issued) throw new Error("Input is already spent");
+      if (!interrupted && interruption === "before mint") {
+        interrupted = true;
+        throw new Error("Simulated mint connection interruption");
+      }
+      issued = preview.keepOutputs;
+      if (!interrupted && interruption === "after mint") {
+        interrupted = true;
+        throw new Error("Simulated lost mint response");
+      }
+      return { keep: issued!.map(toProof), send: [] };
+    }),
+    keyChain: { getKeyset: () => keyset },
+    mint: {
+      restore: vi.fn(async () => {
+        if (!issued) return { outputs: [], signatures: [] };
+        const restored = badRestore === "partial" ? issued.slice(0, 1)
+          : badRestore === "duplicate" ? [issued[0]!, issued[0]!] : issued;
+        return {
+          outputs: restored.map(output => output.blindedMessage),
+          signatures: restored.map(output => ({
+            id: keysetId, amount: Amount.from(badRestore === "wrong amount" ? 1 : 250), C_: output.blindedMessage.B_
+          }))
+        };
+      })
+    }
+  };
+  const api = () => new GranolaApi(new WalletRepository(driver), new QuoteRepository(driver),
+    Object.assign(new CashuClient(), { wallet: async () => wallet, inspectToken: () => summary }));
+  return { driver, wallet, api, savedOutputs, setBadRestore: (value: typeof badRestore) => { badRestore = value; } };
+}
+
+describe("durable token imports", () => {
+  it.each(["checkpoint", "before mint", "after mint", "local commit", "after commit"] as const)(
+    "recovers exact outputs after an interruption at %s", async interruption => {
+      const h = setup(interruption);
+      await expect(h.api().receiveToken(token)).rejects.toThrow(/Simulated/);
+      if (interruption !== "after commit") expect((await h.api().getState()).wallet.balances).toEqual([]);
+      if (interruption === "checkpoint") {
+        expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+        await h.api().receiveToken(token);
+      } else {
+        await h.api().recoverTokenImports();
+      }
+      expect((await h.api().getState()).wallet.balances).toEqual([
+        { unit: "sat", amount: "500", mintCount: 1, proofCount: 2 }
+      ]);
+      expect(await new TokenImportRepository(h.driver).pending()).toEqual([]);
+      if (interruption === "before mint") expect(h.savedOutputs[0]).toEqual(h.savedOutputs[1]);
+      expect(h.wallet.prepareSwapToReceive).toHaveBeenCalledTimes(interruption === "checkpoint" ? 2 : 1);
+      expect(h.wallet.completeSwap).toHaveBeenCalledTimes(interruption === "before mint" ? 2 : 1);
+      const before = h.wallet.completeSwap.mock.calls.length;
+      await h.api().receiveToken(token);
+      expect(h.wallet.completeSwap).toHaveBeenCalledTimes(before);
+      const repository = new WalletRepository(h.driver);
+      const funded = await repository.load();
+      await repository.save(replaceProofs(funded, {
+        ...funded.pockets[0]!, spentSecrets: funded.pockets[0]!.proofs.map(proof => proof.secret), proofs: []
+      }));
+      expect((await h.api().receiveToken(token)).wallet.balances).toEqual([]);
+    }
+  );
+
+  it.each(["partial", "duplicate", "wrong amount"] as const)("keeps a %s restore pending without resubmitting spent inputs", async bad => {
+    const h = setup("after mint");
+    await expect(h.api().receiveToken(token)).rejects.toThrow("lost mint response");
+    h.setBadRestore(bad);
+    await expect(h.api().recoverTokenImports()).rejects.toThrow("still pending");
+    expect((await h.api().getState()).wallet.balances).toEqual([]);
+    expect(h.wallet.completeSwap).toHaveBeenCalledOnce();
+    expect(await new TokenImportRepository(h.driver).pending()).toHaveLength(1);
+    h.setBadRestore(undefined);
+    await h.api().recoverTokenImports();
+    expect((await h.api().getState()).wallet.balances[0]?.amount).toBe("500");
+  });
+
+  it("serializes duplicate requests across API instances and credits once", async () => {
+    const h = setup();
+    await Promise.all([h.api().receiveToken(token), h.api().receiveToken(token)]);
+    expect(h.wallet.completeSwap).toHaveBeenCalledOnce();
+    expect((await h.api().getState()).wallet.balances[0]?.amount).toBe("500");
+  });
+
+  it("encrypts pending token/output material and prevents wallet clearing while it is needed", async () => {
+    const h = setup("after mint");
+    await expect(h.api().receiveToken(token)).rejects.toThrow("lost mint response");
+    const raw = await h.driver.get("granola-token-imports.data.granola.token-imports.v1");
+    expect(JSON.stringify(raw).includes(token)).toBe(false);
+    expect(raw).toHaveProperty("ciphertext");
+    await expect(h.api().clearWallet("DELETE TEST WALLET")).rejects.toThrow("Recover pending token imports");
+    expect(await new TokenImportRepository(h.driver).pending()).toHaveLength(1);
+  });
+});

@@ -37,7 +37,9 @@ const mocks = vi.hoisted(() => {
     createMintQuoteBolt11: vi.fn(),
     checkMintQuoteBolt11: vi.fn(),
     mintProofsBolt11: vi.fn(),
-    receive: vi.fn()
+    receive: vi.fn(),
+    prepareSwapToReceive: vi.fn(),
+    completeSwap: vi.fn()
   };
   return {
     amount,
@@ -57,12 +59,15 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@cashu/cashu-ts", () => ({
+vi.mock("@cashu/cashu-ts", async importOriginal => ({
+  ...await importOriginal<typeof import("@cashu/cashu-ts")>(),
   Wallet: mocks.Wallet,
   Amount: mocks.Amount,
   getTokenMetadata: mocks.getTokenMetadata,
   getEncodedToken: mocks.getEncodedToken,
   deserializeProofs: mocks.deserializeProofs,
+  serializeProofs: (proofs: Array<{ amount: { toString(): string } }>) =>
+    proofs.map(proof => JSON.stringify({ ...proof, amount: proof.amount.toString() })),
   MintQuoteState: {
     UNPAID: "UNPAID",
     PAID: "PAID",
@@ -71,6 +76,7 @@ vi.mock("@cashu/cashu-ts", () => ({
 }));
 
 import { CashuClient } from "./client.js";
+import { OutputData } from "@cashu/cashu-ts";
 
 describe("Cashu client adapter", () => {
   beforeEach(() => {
@@ -256,14 +262,19 @@ describe("Cashu client adapter", () => {
       memo: "test euros",
       amount: mocks.amount("250")
     });
-    mocks.wallet.receive.mockResolvedValue([
+    mocks.wallet.completeSwap.mockResolvedValue({ keep: [
       {
         amount: mocks.amount("250"),
         id: "eur-keyset",
         secret: "fresh-secret",
         C: "fresh-signature"
       }
-    ]);
+    ] });
+    mocks.wallet.prepareSwapToReceive.mockResolvedValue({
+      amount: mocks.amount("250"), fees: mocks.amount("0"), keysetId: "eur-keyset",
+      inputs: [{ amount: mocks.amount("250"), id: "eur-keyset", secret: "synthetic-input", C: "synthetic-point" }],
+      keepOutputs: [OutputData.createSingleRandomData(250, "eur-keyset")]
+    });
     const client = new CashuClient();
 
     expect(client.inspectToken("cashuBeuros")).toEqual({
@@ -272,11 +283,14 @@ describe("Cashu client adapter", () => {
       amount: "250",
       memo: "test euros"
     });
-    const batch = await client.receiveToken("cashuBeuros");
+    const savePrepared = vi.fn(async () => undefined);
+    const batch = await client.receiveToken("cashuBeuros", { savePrepared });
 
     expect(batch.unit).toBe("eur");
-    expect(mocks.wallet.receive).toHaveBeenCalledWith("cashuBeuros", {
+    expect(mocks.wallet.prepareSwapToReceive).toHaveBeenCalledWith("cashuBeuros", {
       requireDleq: true
     });
+    expect(savePrepared).toHaveBeenCalledOnce();
+    expect(mocks.wallet.receive).not.toHaveBeenCalled();
   });
 });

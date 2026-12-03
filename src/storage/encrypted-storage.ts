@@ -122,6 +122,12 @@ export class EncryptedStorageDriver implements StorageDriver {
   }
 
   async set(key: string, value: unknown): Promise<void> {
+    const [storageKey, envelope] = await this.prepareSet(key, value);
+    await this.storage.set(storageKey, envelope);
+  }
+
+  /** Prepare ciphertext for an atomic commit alongside another store entry. */
+  async prepareSet(key: string, value: unknown): Promise<readonly [string, EncryptedEnvelope]> {
     let plaintext: Uint8Array<ArrayBuffer>;
     try {
       const encoded = JSON.stringify(value);
@@ -141,7 +147,7 @@ export class EncryptedStorageDriver implements StorageDriver {
       iv,
       ciphertext: new Uint8Array(ciphertext)
     };
-    await this.storage.set(this.dataStorageKey(key), envelope);
+    return [this.dataStorageKey(key), envelope];
   }
 
   async delete(key: string): Promise<void> {
