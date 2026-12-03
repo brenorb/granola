@@ -7,6 +7,16 @@ const ORDER_A = "11111111-1111-4111-8111-111111111111";
 const ORDER_B = "22222222-2222-4222-8222-222222222222";
 
 describe("ephemeral maker order identity", () => {
+  it("migrates existing order keys without changing authority or keeping plaintext", async () => {
+    const driver = new MemoryStorageDriver();
+    const scalar = "01".repeat(32); // Offline test key only.
+    await driver.set("granola.nostr.order-keys.v1", { version: 1, keys: { [ORDER_A]: scalar } });
+    const before = await new MakerIdentity(driver).existingPublicKey(ORDER_A);
+    expect(await new MakerIdentity(driver).publicKey(ORDER_A)).toBe(before);
+    expect(await driver.get("granola.nostr.order-keys.v1")).toBeUndefined();
+    expect(JSON.stringify(await driver.get("granola-order-keys.data.granola.nostr.order-keys.v1"))).not.toContain(scalar);
+  });
+
   it("generates one stable key per active order and never shares keys", async () => {
     const driver = new MemoryStorageDriver();
     let next = 1;

@@ -7,6 +7,9 @@ import {
 } from "nostr-tools/pure";
 
 import type { StorageDriver } from "../storage/wallet-repository.js";
+import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
+import { loadPrivateValue } from "../storage/private-migration.js";
+import { withStorageLock } from "../storage/mutation-lock.js";
 
 const ORDER_KEYS_KEY = "granola.nostr.order-keys.v1";
 const HEX_SECRET = /^[0-9a-f]{64}$/;
@@ -49,20 +52,26 @@ function parseStored(value: unknown): StoredOrderKeys {
 }
 
 export class MakerIdentity {
+  private readonly encrypted: StorageDriver;
+  private readonly legacy: StorageDriver | null;
   constructor(
     private readonly driver: StorageDriver,
     private readonly runExclusive: ExclusiveRunner = async (action) => action(),
     private readonly generate: () => Uint8Array = generateSecretKey
-  ) {}
+  ) {
+    this.legacy = driver instanceof EncryptedStorageDriver ? null : driver;
+    this.encrypted = driver instanceof EncryptedStorageDriver ? driver : new EncryptedStorageDriver(driver,
+      "granola-order-keys", action => withStorageLock(driver, "order-encryption-key", action));
+  }
 
   private async readStoredKeys(): Promise<StoredOrderKeys> {
-    const existing = await this.driver.get(ORDER_KEYS_KEY);
+    const existing = await loadPrivateValue(this.encrypted, this.legacy, ORDER_KEYS_KEY, parseStored);
     if (existing === undefined || existing === null) return { version: 1, keys: {} };
     return parseStored(existing);
   }
 
   private async withStoredKeys<T>(action: (stored: StoredOrderKeys) => Promise<T>): Promise<T> {
-    return this.runExclusive(async () => action(await this.readStoredKeys()));
+    return this.runExclusive(() => withStorageLock(this.driver, "order-keys", async () => action(await this.readStoredKeys())));
   }
 
   private async secretKey(orderId: string): Promise<Uint8Array> {
@@ -77,7 +86,7 @@ export class MakerIdentity {
         keys: { ...stored.keys, [orderId]: bytesToHex(secretKey) }
       };
       parseStored(next);
-      await this.driver.set(ORDER_KEYS_KEY, next);
+      await this.encrypted.set(ORDER_KEYS_KEY, next);
       const result = secretKey.slice();
       secretKey.fill(0);
       return result;
@@ -161,7 +170,7 @@ export class MakerIdentity {
       if (!Object.hasOwn(stored.keys, orderId)) return;
       const secretKey = stored.keys[orderId];
       delete stored.keys[orderId];
-      await this.driver.set(ORDER_KEYS_KEY, stored);
+      await this.encrypted.set(ORDER_KEYS_KEY, stored);
       if (secretKey) {
         const bytes = hexToBytes(secretKey);
         bytes.fill(0);

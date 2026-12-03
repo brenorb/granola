@@ -7,6 +7,9 @@ import type {
 } from "../cashu/client.js";
 import { tokenFingerprint, type TokenReceiveCheckpoint } from "../cashu/client.js";
 import { TokenImportRepository } from "../storage/token-import-repository.js";
+import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
+import { loadPrivateValue } from "../storage/private-migration.js";
+import { withStorageLock } from "../storage/mutation-lock.js";
 import {
   getWalletView,
   normalizeMintUrl,
@@ -118,20 +121,29 @@ function assertStoredQuotes(value: unknown): asserts value is StoredQuote[] {
 }
 
 export class QuoteRepository {
-  constructor(private readonly driver: AtomicStorageDriver) {}
+  private readonly encrypted: EncryptedStorageDriver;
+  constructor(private readonly driver: AtomicStorageDriver) {
+    this.encrypted = new EncryptedStorageDriver(driver, "granola-quotes",
+      action => withStorageLock(driver, "quote-encryption-key", action));
+  }
 
   tokenImports(): TokenImportRepository { return new TokenImportRepository(this.driver); }
 
   async load(): Promise<StoredQuote[]> {
-    const value = await this.driver.get(QUOTE_KEY);
-    if (value === undefined || value === null) return [];
-    assertStoredQuotes(value);
-    return structuredClone(value);
+    return withStorageLock(this.driver, "quotes", async () => {
+      const value = await loadPrivateValue(this.encrypted, this.driver, QUOTE_KEY, assertStoredQuotes);
+      if (value === undefined || value === null) return [];
+      assertStoredQuotes(value);
+      return structuredClone(value);
+    });
   }
 
   async save(quotes: StoredQuote[]): Promise<void> {
     assertStoredQuotes(quotes);
-    await this.driver.setMany([[QUOTE_KEY, quotes]]);
+    await withStorageLock(this.driver, "quotes", async () => {
+      await this.encrypted.set(QUOTE_KEY, quotes);
+      await this.driver.delete(QUOTE_KEY);
+    });
   }
 
   async saveWithWallet(
@@ -140,11 +152,17 @@ export class QuoteRepository {
     state: WalletState
   ): Promise<void> {
     assertStoredQuotes(quotes);
-    await wallet.saveAlongside(state, this.driver, [QUOTE_KEY, quotes]);
+    await withStorageLock(this.driver, "quotes", async () => {
+      await wallet.saveAlongside(state, this.driver, await this.encrypted.prepareSet(QUOTE_KEY, quotes));
+      await this.driver.delete(QUOTE_KEY);
+    });
   }
 
   async clear(): Promise<void> {
-    await this.driver.delete(QUOTE_KEY);
+    await withStorageLock(this.driver, "quotes", async () => {
+      await this.encrypted.delete(QUOTE_KEY);
+      await this.driver.delete(QUOTE_KEY);
+    });
   }
 }
 

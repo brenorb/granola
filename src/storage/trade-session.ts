@@ -22,6 +22,7 @@ import { bothLegsSpent } from "../trade/coordinator-plan.js";
 import { assertAcceptedSettlementPlan, slotLeg } from "../trade/model.js";
 import { quoteAmountForSettlement } from "../order/model.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
+import { loadPrivateValue } from "./private-migration.js";
 import type { StorageDriver } from "./wallet-repository.js";
 
 const TRADE_SESSIONS_KEY = "granola.trade-sessions.v2";
@@ -2002,12 +2003,10 @@ export class TradeSessionRepository {
   }
 
   private async loadStore(): Promise<TradeSessionStore> {
-    const encrypted = await this.driver.get(TRADE_SESSIONS_KEY);
-    const stored = encrypted ?? (
-      this.legacyDriver === null
-        ? undefined
-        : await this.legacyDriver.get(TRADE_SESSIONS_KEY)
-    );
+    const stored = await loadPrivateValue(this.driver, this.legacyDriver, TRADE_SESSIONS_KEY, value => {
+      if (Array.isArray(value)) assertSessions(value);
+      else assertTradeSessionStore(value);
+    });
     if (stored === undefined || stored === null) return emptyTradeSessionStore();
     if (Array.isArray(stored)) {
       assertSessions(stored);
@@ -2022,7 +2021,7 @@ export class TradeSessionRepository {
   }
 
   async list(): Promise<TradeSession[]> {
-    return (await this.loadStore()).sessions;
+    return this.runExclusive(async () => (await this.loadStore()).sessions);
   }
 
   async get(sessionId: string): Promise<TradeSession | undefined> {
@@ -2033,7 +2032,7 @@ export class TradeSessionRepository {
     intent: TakerStartIntent
   ): Promise<TradeSession | undefined> {
     assertTakerStartIntent(intent, "Taker start intent", false);
-    const store = await this.loadStore();
+    const store = await this.runExclusive(() => this.loadStore());
     const binding = store.takerStarts.find(
       (item) => item.requestId === intent.requestId
     );

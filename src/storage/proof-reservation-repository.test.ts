@@ -7,6 +7,17 @@ const sessionA = "11".repeat(32);
 const sessionB = "22".repeat(32);
 
 describe("proof reservation repository", () => {
+  it("encrypts reservation secrets and removes migrated plaintext", async () => {
+    const driver = new MemoryStorageDriver();
+    const initial = { version: 1, revision: 1, reservations: [{ sessionId: sessionA,
+      mintUrl: "https://mint.example", unit: "sat", proofSecret: "offline-reservation-marker", reservedAt: 1_800_000_000 }] };
+    await driver.set("granola.proof-reservations.v1", initial);
+    expect(await new ProofReservationRepository(driver).load()).toEqual(initial);
+    expect(await driver.get("granola.proof-reservations.v1")).toBeUndefined();
+    expect(JSON.stringify(await driver.get("granola-proof-reservations.data.granola.proof-reservations.v1")))
+      .not.toContain("offline-reservation-marker");
+  });
+
   it("serializes direct competing reservations across repository instances", async () => {
     const driver = new MemoryStorageDriver();
     const repositories = [new ProofReservationRepository(driver), new ProofReservationRepository(driver)];

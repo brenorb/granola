@@ -8,6 +8,18 @@ import {
 } from "./wallet-repository.js";
 
 describe("wallet repository", () => {
+  it.each([false, true])("encrypts fresh proofs and cleans migrated plaintext (legacy=%s)", async legacy => {
+    const driver = new MemoryStorageDriver();
+    const repository = new WalletRepository(driver);
+    const state = addProofs(createEmptyWallet(), { mintUrl: "https://mint.test", unit: "sat",
+      proofs: [{ amount: "1", id: "keyset", secret: "offline-encrypted-wallet-marker", C: "offline-signature" }] });
+    if (legacy) await driver.set("granola.wallet.v1", state);
+    else await repository.save(state);
+    expect(await new WalletRepository(driver).load()).toEqual(state);
+    expect(await driver.get("granola.wallet.v1")).toBeUndefined();
+    expect(JSON.stringify(await driver.get("granola-wallet.data.granola.wallet.v1"))).not.toContain("offline-encrypted-wallet-marker");
+  });
+
   it("rejects stale direct saves instead of overwriting a concurrent credit", async () => {
     const driver = new MemoryStorageDriver();
     const repositories = [new WalletRepository(driver), new WalletRepository(driver)];

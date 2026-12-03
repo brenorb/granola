@@ -1,6 +1,8 @@
 import { assertWalletState, createEmptyWallet, type WalletState } from "../core/wallet.js";
 import { canonicalJson } from "../core/canonical-json.js";
 import { withStorageLock } from "./mutation-lock.js";
+import { EncryptedStorageDriver } from "./encrypted-storage.js";
+import { loadPrivateValue } from "./private-migration.js";
 
 const WALLET_KEY = "granola.wallet.v1";
 
@@ -21,7 +23,11 @@ export interface AtomicStorageDriver extends StorageDriver {
 
 
 export class WalletRepository {
-  constructor(private readonly driver: StorageDriver) {}
+  private readonly encrypted: EncryptedStorageDriver;
+  constructor(private readonly driver: StorageDriver) {
+    this.encrypted = new EncryptedStorageDriver(driver, "granola-wallet",
+      action => withStorageLock(driver, "wallet-encryption-key", action));
+  }
 
   runExclusive<T>(action: () => Promise<T>): Promise<T> {
     return withStorageLock(this.driver, "wallet-operation", action);
@@ -29,13 +35,17 @@ export class WalletRepository {
 
   private async assertNext(state: WalletState): Promise<void> {
     assertWalletState(state);
-    const current = await this.load();
+    const current = await this.loadUnlocked();
     if (state.revision === current.revision && canonicalJson(state) === canonicalJson(current)) return;
     if (state.revision !== current.revision + 1) throw new Error("Wallet revision changed; reload before retrying");
   }
 
   async load(): Promise<WalletState> {
-    const stored = await this.driver.get(WALLET_KEY);
+    return withStorageLock(this.driver, "wallet-commit", () => this.loadUnlocked());
+  }
+
+  private async loadUnlocked(): Promise<WalletState> {
+    const stored = await loadPrivateValue(this.encrypted, this.driver, WALLET_KEY, assertWalletState);
     if (stored === undefined || stored === null) return createEmptyWallet();
     assertWalletState(stored);
     return structuredClone(stored);
@@ -44,7 +54,7 @@ export class WalletRepository {
   async save(state: WalletState): Promise<void> {
     return withStorageLock(this.driver, "wallet-commit", async () => {
       await this.assertNext(state);
-      await this.driver.set(WALLET_KEY, structuredClone(state));
+      await this.encrypted.set(WALLET_KEY, structuredClone(state));
     });
   }
 
@@ -56,12 +66,15 @@ export class WalletRepository {
     if (driver !== this.driver) throw new Error("Wallet and funding quotes must share storage");
     return withStorageLock(this.driver, "wallet-commit", async () => {
       await this.assertNext(state);
-      await driver.setMany([[WALLET_KEY, state], entry]);
+      await driver.setMany([await this.encrypted.prepareSet(WALLET_KEY, state), entry]);
     });
   }
 
   async clear(): Promise<void> {
-    await withStorageLock(this.driver, "wallet-commit", () => this.driver.delete(WALLET_KEY));
+    await withStorageLock(this.driver, "wallet-commit", async () => {
+      await this.encrypted.delete(WALLET_KEY);
+      await this.driver.delete(WALLET_KEY);
+    });
   }
 }
 

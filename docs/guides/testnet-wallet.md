@@ -25,6 +25,12 @@ recovery instead of being silently normalized or counted toward the balance.
 - Browser writes require Web Locks so every tab coordinates mutations of the
   same profile. When unavailable, writes fail before they begin. Use HTTPS and
   a browser that supports Web Locks.
+- Wallet proofs, funding preparation, proof reservations, order signing keys
+  and private trade/import journals use AES-GCM with non-extractable local
+  profile keys. Legacy plaintext migrates under the store lock; Granola checks
+  the durable encrypted copy before removing the old record and retries
+  interrupted cleanup. This protects stored plaintext records; trusted-origin
+  code can still access the profile, and deleting site data destroys its keys.
 - Funding and token imports persist exact output preparation before spending or
   issuance. Imports commit wallet credit and completion receipts atomically,
   and reload attempts saved pending imports. Recovery requires intact profile

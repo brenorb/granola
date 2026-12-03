@@ -429,6 +429,17 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
+  it("migrates legacy session recovery material on read and removes its plaintext copy", async () => {
+    const raw = new MemoryStorageDriver();
+    const candidate = await revisionZeroTaker();
+    await raw.set("granola.trade-sessions.v2", [candidate]);
+    expect(await new TradeSessionRepository(raw).list()).toEqual([candidate]);
+    expect(await raw.get("granola.trade-sessions.v2")).toBeUndefined();
+    expect(JSON.stringify(await raw.get("granola-trade-sessions.data.granola.trade-sessions.v2")))
+      .not.toContain(candidate.privateState.refundPrivateKey);
+    expect(await new TradeSessionRepository(raw).get(candidate.sessionId)).toEqual(candidate);
+  });
+
   it.each(["terms", "side", "key", "plan", "participant", "key reuse", "quote"] as const)(
     "rejects unauthorized %s changes across session revisions", async field => {
       const repository = new TradeSessionRepository(new MemoryStorageDriver());

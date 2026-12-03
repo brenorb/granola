@@ -22,7 +22,7 @@ evidence; a passing suite alone does not close an item.
 | I14 | Fixed | One semantic validator guards wallet load/save/views; pocket and global proof identities are canonical/unique. Exact duplicates are idempotent; changed data/cross-pocket collisions reject. Storage and domain regressions cover each boundary. |
 | I15 | Fixed | Financial terms, side, authority and local keys are immutable; only authenticated acceptance may update the bounded plan. Load checks arithmetic, independent identities and local participant/HTLC key bindings. Seven mutation cases plus restored-key mismatch regressions; happy-path integration covers valid negotiation. |
 | I16 | Fixed | Filled snapshots require both matching mint spends, settled choreography and reconciled journals. Save/load and public-view regressions reject an announced but unevidenced fill; evidenced recovery completion still persists. |
-| I17 | Open | Consistent private-store encryption and plaintext migration cleanup. |
+| I17 | Fixed | Wallet proofs, mint issuance quotes/preparation, reservation secrets and maker order keys now use AES-GCM like trade/import journals. Reads migrate under store locks, verify durable decrypt/readback, then delete legacy plaintext; interrupted cleanup resumes. Wallet/receipt atomic commits still use one raw transaction. Store-specific and interrupted-migration regressions. |
 | I18 | Open | Redact untrusted errors at every public boundary. |
 | I19 | Open | Aggregate resource and retention budgets. |
 | I20 | Fixed | Order construction/signed ingress reject Unix timestamps outside JavaScript's date range; book filtering and per-row rendering isolate corrupt cached rows. Domain and mixed-row UI regressions. |

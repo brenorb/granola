@@ -44,6 +44,15 @@ const batch: WalletPocket = {
 };
 
 describe("Granola agent API", () => {
+  it("migrates private issuance quotes and removes raw quote identifiers", async () => {
+    const driver = new MemoryStorageDriver();
+    const stored = [{ ref: "local-ref", quote }];
+    await driver.set("granola.quotes.v1", stored);
+    expect(await new QuoteRepository(driver).load()).toEqual(stored);
+    expect(await driver.get("granola.quotes.v1")).toBeUndefined();
+    expect(JSON.stringify(await driver.get("granola-quotes.data.granola.quotes.v1"))).not.toContain(quote.quoteId);
+  });
+
   it("keeps both direct concurrent quote requests across SDK instances", async () => {
     const driver = new MemoryStorageDriver();
     const cashu = fakeCashu();
