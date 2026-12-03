@@ -11,6 +11,12 @@ field use their saved reservation deadline as a conservative authorization cap;
 their existing journals remain available for recovery. Extended historical
 profiles are readable but cannot be newly negotiated.
 
+Session revisions cannot change financial terms, order side, order authority or
+any local signing/refund key. Load validation checks quote arithmetic, side
+interpretation, scalar validity, independent key identities and local participant/
+HTLC key bindings. A plan change is accepted only while committing the exact
+reserve acceptance, and must pass the saved timing authorization again.
+
 Lock/claim completion rereads the current wall clock after wallet loading and
 exact-output restoration, immediately before the SDK submission call. A claim's
 chosen cutoff is part of its immutable prepared artifact and commitment. A lost

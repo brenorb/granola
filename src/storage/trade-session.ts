@@ -1,4 +1,4 @@
-import { verifyHTLCHash } from "@cashu/cashu-ts";
+import { getPubKeyFromPrivKey, verifyHTLCHash } from "@cashu/cashu-ts";
 import { getEventHash, getPublicKey, verifyEvent } from "nostr-tools";
 
 import { normalizePublicRelay } from "../nostr/relay.js";
@@ -18,6 +18,8 @@ import type {
 import { TRADE_MESSAGE_TYPES } from "../trade/messages.js";
 import { makerSessionOwnsOrder } from "../trade/session.js";
 import { bothLegsSpent } from "../trade/coordinator-plan.js";
+import { assertAcceptedSettlementPlan, slotLeg } from "../trade/model.js";
+import { quoteAmountForSettlement } from "../order/model.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
 import type { StorageDriver } from "./wallet-repository.js";
 
@@ -1165,6 +1167,10 @@ function assertSession(value: unknown): asserts value is TradeSession {
     typeof terms.priceCentsPerBtc !== "string" ||
     !POSITIVE_INTEGER.test(terms.priceCentsPerBtc)
   ) throw new Error("Trade terms are invalid");
+  if ((session.orderSide ?? "sell") !== (terms.makerSide ?? "sell") ||
+    terms.quoteAmount !== quoteAmountForSettlement(terms.baseAmount as string, terms.priceCentsPerBtc as string)) {
+    throw new Error("Trade side or quote arithmetic disagrees with its terms");
+  }
 
   const plan = object(session.plan, "Settlement plan");
   for (const field of [
@@ -1300,10 +1306,22 @@ function assertSession(value: unknown): asserts value is TradeSession {
   }
   const nostrKey = hexBytes(privateState.nostrPrivateKey as string);
   let localNostrPubkey: string;
+  let localCashuPubkey: string;
+  let localRefundPubkey: string;
+  const cashuKey = hexBytes(privateState.cashuPrivateKey as string);
+  const refundKey = hexBytes(privateState.refundPrivateKey as string);
   try {
     localNostrPubkey = getPublicKey(nostrKey);
+    localCashuPubkey = [...getPubKeyFromPrivKey(cashuKey)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    localRefundPubkey = [...getPubKeyFromPrivKey(refundKey)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const identities = [localNostrPubkey, localCashuPubkey.slice(2), localRefundPubkey.slice(2), evidence.makerPubkey];
+    if (new Set(identities).size !== identities.length) throw new Error("key collision");
+  } catch {
+    throw new Error("Trade keys are invalid or lack independent identities");
   } finally {
     nostrKey.fill(0);
+    cashuKey.fill(0);
+    refundKey.fill(0);
   }
   optionalHex(privateState.preimage, "Trade preimage");
   optionalHex(privateState.htlcHash, "Trade HTLC hash");
@@ -1362,6 +1380,14 @@ function assertSession(value: unknown): asserts value is TradeSession {
     : transcript.choreography.participants.takerSessionPubkey;
   if (localParticipant !== undefined && localParticipant !== localNostrPubkey) {
     throw new Error("Trade participant does not match the local session key");
+  }
+  const localCashuParticipant = session.role === "maker"
+    ? transcript.choreography.participants.makerCashuPubkey : transcript.choreography.participants.takerCashuPubkey;
+  const localRefundParticipant = session.role === "maker"
+    ? transcript.choreography.participants.makerRefundPubkey : transcript.choreography.participants.takerRefundPubkey;
+  if ((localCashuParticipant !== undefined && localCashuParticipant !== localCashuPubkey) ||
+    (localRefundParticipant !== undefined && localRefundParticipant !== localRefundPubkey)) {
+    throw new Error("Trade Cashu participant does not match its local private key");
   }
   if (reservation.abortSeal !== null) {
     const participants = transcript.choreography.participants;
@@ -1522,6 +1548,10 @@ function assertSession(value: unknown): asserts value is TradeSession {
       : evidenceLegs.quote as TradeLegEvidence;
     const commitment = operation.artifact.operationCommitment;
     const expected = operation.artifact.expected;
+    if ((operation.kind === "claim" ? expected.receiverPubkey !== localCashuPubkey
+      : expected.refundPubkey !== localRefundPubkey)) {
+      throw new Error("Cashu operation lock keys disagree with local signing keys");
+    }
     if (
       expected.binding.sessionId !== session.sessionId ||
       expected.binding.reservationId !== session.reservationId ||
@@ -1553,6 +1583,11 @@ function assertSession(value: unknown): asserts value is TradeSession {
     ["quote", evidenceLegs.quote as TradeLegEvidence, privateQuote as PrivateLegJournal]
   ] as const) {
     const expected = privateLeg.expected;
+    const ownLeg = slotLeg(session as unknown as TradeSession, session.role === "maker" ? "base" : "quote");
+    if (expected !== null && (legName === ownLeg ? expected.refundPubkey !== localRefundPubkey
+      : expected.receiverPubkey !== localCashuPubkey)) {
+      throw new Error("Expected lock keys disagree with local signing keys");
+    }
     if (expected !== null && (
       expected.leg !== legName ||
       expected.mintUrl !== (legName === "base" ? terms.baseMint : terms.quoteMint) ||
@@ -1742,6 +1777,7 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
     "sessionId",
     "reservationId",
     "role",
+    "orderSide",
     "orderAddress",
     "orderExpiresAt",
     "offeredProjectionId",
@@ -1751,6 +1787,22 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
     if (next[field] !== current[field]) {
       throw new Error(`Trade session ${field} cannot change`);
     }
+  }
+  if (canonicalJson(current.terms) !== canonicalJson(next.terms) ||
+    current.evidence.makerPubkey !== next.evidence.makerPubkey) throw new Error("Trade financial terms cannot change");
+  for (const field of ["nostrPrivateKey", "cashuPrivateKey", "refundPrivateKey"] as const) {
+    if (current.privateState[field] !== next.privateState[field]) throw new Error("Trade signing keys cannot change");
+  }
+  if (canonicalJson(current.plan) !== canonicalJson(next.plan)) {
+    const accepted = next.privateState.transcript.accepted.at(-1);
+    if (current.role !== "taker" || current.reserveProjectionId !== null ||
+      current.privateState.transcript.choreography.phase !== "awaiting_reserve_accept" ||
+      accepted?.type !== "reserve_accept" || next.reserveProjectionId === null ||
+      next.privateState.transcript.accepted.length !== current.privateState.transcript.accepted.length + 1) {
+      throw new Error("Settlement plan can change only during authenticated acceptance");
+    }
+    assertAcceptedSettlementPlan(next.plan, { now: next.updatedAt, createdAt: current.createdAt,
+      proposedAnchor: current.plan.anchor, orderExpiresAt: current.orderExpiresAt ?? current.plan.reservationExpiresAt });
   }
   if (
     next.phase !== current.phase &&

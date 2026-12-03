@@ -1,4 +1,4 @@
-import { createHTLCHash } from "@cashu/cashu-ts";
+import { createHTLCHash, getPubKeyFromPrivKey } from "@cashu/cashu-ts";
 import { finalizeEvent, getEventHash, getPublicKey } from "nostr-tools";
 import { describe, expect, it } from "vitest";
 
@@ -235,7 +235,7 @@ const session: TradeSession = {
   },
   privateState: {
     nostrPrivateKey: sessionPrivateKey,
-    cashuPrivateKey: "02".repeat(32),
+    cashuPrivateKey: "07".repeat(32),
     refundPrivateKey: "03".repeat(32),
     preimage: htlcMaterial.preimage,
     htlcHash: htlcMaterial.hash,
@@ -329,7 +329,7 @@ const session: TradeSession = {
           amount: "20",
           hash: htlcMaterial.hash,
           receiverPubkey: `02${"0b".repeat(32)}`,
-          refundPubkey: `03${"0c".repeat(32)}`,
+          refundPubkey: hex(getPubKeyFromPrivKey(fixedKey(3))),
           locktime: 1_700_001_200,
           leg: "base",
           refundHorizon: 1_700_001_260,
@@ -429,6 +429,39 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
+  it.each(["terms", "side", "key", "plan", "participant", "key reuse", "quote"] as const)(
+    "rejects unauthorized %s changes across session revisions", async field => {
+      const repository = new TradeSessionRepository(new MemoryStorageDriver());
+      const initial = await revisionZeroTaker();
+      await repository.save(initial, null);
+      const changed = structuredClone(initial);
+      changed.revision++;
+      changed.updatedAt++;
+      if (field === "terms") {
+        changed.terms.priceCentsPerBtc = "10000000";
+        changed.terms.quoteAmount = "2";
+      } else if (field === "side") {
+        changed.orderSide = "buy";
+        changed.terms.makerSide = "buy";
+      } else if (field === "key") changed.privateState.cashuPrivateKey = "09".repeat(32);
+      else if (field === "key reuse") changed.privateState.cashuPrivateKey = changed.privateState.refundPrivateKey;
+      else if (field === "quote") changed.terms.quoteAmount = "999";
+      else if (field === "participant") changed.privateState.transcript.choreography.participants.takerCashuPubkey =
+        hex(getPubKeyFromPrivKey(fixedKey(10)));
+      else for (const key of ["anchor", "shortLocktime", "longLocktime", "makerClaimCutoff", "takerClaimCutoff", "reservationExpiresAt"] as const) changed.plan[key]++;
+      await expect(repository.save(changed, initial.revision)).rejects.toThrow();
+      expect((await repository.get(initial.sessionId))?.revision).toBe(initial.revision);
+    }
+  );
+
+  it("rejects restored lock keys that no longer belong to the local refund identity", async () => {
+    const candidate = structuredClone(session);
+    candidate.privateState.cashuOperation!.artifact.expected.refundPubkey = hex(getPubKeyFromPrivKey(fixedKey(10)));
+    const driver = new MemoryStorageDriver();
+    await driver.set("granola.trade-sessions.v2", [candidate]);
+    await expect(new TradeSessionRepository(driver).list()).rejects.toThrow(/lock keys/);
+  });
+
   it.each([false, true])("releases frozen maker admission only when no locks remain (locked=%s)", async locked => {
     const driver = new MemoryStorageDriver();
     const repository = new TradeSessionRepository(driver);
