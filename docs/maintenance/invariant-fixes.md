@@ -1,0 +1,41 @@
+# Invariant remediation ledger
+
+Baseline: `efa0c86`. The original 28-row audit is in
+`output/invariant-audit/report.md`. This ledger tracks implementation and regression
+evidence; a passing suite alone does not close an item.
+
+| ID | Status | Implementation and evidence |
+| --- | --- | --- |
+| I01 | Fixed | Recovery bypasses stale messages, retains interrupted operations and restores exact outputs. Planner, effects, storage and controller regressions. |
+| I02 | Fixed | Refund waits yield without consuming the progress budget; mint failures retry. Controller and planner regressions. |
+| I03 | Fixed | Encrypted import preparation precedes mint submission; wallet credit and receipt commit atomically. Five interruption points and restore-integrity regressions. |
+| I04 | Fixed | New acceptances use the bounded 10/20/30-minute profile, original signed order expiry, and saved negotiation horizon. Wire and model regressions reject excessive or late deadlines. |
+| I05 | Open | Independent clock evidence and non-regressing scheduling. |
+| I06 | Open | Fresh cutoff checks at irreversible submission. |
+| I07 | Fixed | Recovery runtime and resumption do not await relay probes or subscriptions. Stalled/failed probe and subscription regressions. |
+| I08 | Fixed | Rejected startup promises clear; relay probes retry independently. Runtime retry regression. |
+| I09 | Open | Proof authenticity independent of UNSPENT status. |
+| I10 | Open | Redemption and recovery across keyset rotation. |
+| I11 | Open | Release no-funds terminal maker ownership. |
+| I12 | Open | Cross-context coordination without native Web Locks. |
+| I13 | Open | Enforce SDK/repository mutation ownership. Import requests now serialize internally; other mutation paths still need review. |
+| I14 | Open | Semantic wallet validation and duplicate/collision rejection. |
+| I15 | Open | Immutable accepted terms, side and keys. Original order expiry is now immutable. |
+| I16 | Open | Terminal-state consistency on storage restoration. |
+| I17 | Open | Consistent private-store encryption and plaintext migration cleanup. |
+| I18 | Open | Redact untrusted errors at every public boundary. |
+| I19 | Open | Aggregate resource and retention budgets. |
+| I20 | Open | Supported timestamp range and isolated row rendering. |
+| I21 | Open | Consistent partial-fill support across book and admission. |
+| I22 | Open | Unit-aware pricing or explicit supported-market restriction. |
+| I23 | Open | Final exact-term authorization. |
+| I24 | Open | Publication labels reflect ACK evidence. |
+| I25 | Open | State-aware profile deletion and recoverable backups. Pending imports already block wallet clearing. |
+| I26 | Open | Fresh unreserved funding admission. |
+| I27 | Open | Outgoing/receiving envelope capacity agreement before exposure. |
+| I28 | Open | Bounded external operations and ambiguous-acceptance recovery. |
+
+Mint honesty, endpoint integrity, RNG integrity, storage survival, relay disclosure,
+and an online recovery actor remain explicit environmental assumptions. They are
+not unconditional client guarantees. Ambiguous submitted operations keep their
+exact journals and reservations until mint evidence resolves them.

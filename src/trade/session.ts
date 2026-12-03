@@ -192,6 +192,8 @@ export interface TradeSession {
   /** The maker's published order side; absent only on legacy ask sessions. */
   orderSide?: OrderSide;
   orderAddress: string;
+  /** Original signed order deadline; absent only on legacy saved sessions. */
+  orderExpiresAt?: number;
   offeredProjectionId: string;
   offeredProjectionRevision: string;
   reserveProjectionId: string | null;
@@ -284,6 +286,7 @@ export function publicTradeView(session: TradeSession): PublicTradeView {
     phase: session.phase,
     ...(session.orderSide === undefined ? {} : { orderSide: session.orderSide }),
     orderAddress: session.orderAddress,
+    ...(session.orderExpiresAt === undefined ? {} : { orderExpiresAt: session.orderExpiresAt }),
     offeredProjectionId: session.offeredProjectionId,
     offeredProjectionRevision: session.offeredProjectionRevision,
     reserveProjectionId: session.reserveProjectionId,

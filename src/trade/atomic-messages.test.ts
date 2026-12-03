@@ -340,6 +340,12 @@ describe("atomic swap message bodies", () => {
   });
 
   it("requires exact testnet deadlines and canonical terms", async () => {
+    const year = 365 * 86400;
+    await expect(validateAtomicSwapMessage(await message("reserve_accept", 1, {}, {
+      short_locktime: 1_800_000_600 + year, maker_claim_cutoff: 1_800_000_480 + year,
+      long_locktime: 1_800_001_200 + year, taker_claim_cutoff: 1_800_001_080 + year,
+      reservation_expires_at: 1_800_001_800 + year
+    }))).rejects.toThrow(/deadlines/);
     await expect(validateAtomicSwapMessage(
       await message("reserve_accept", 1, {}, { long_locktime: 1_800_001_201 })
     )).rejects.toThrow(/deadline/i);

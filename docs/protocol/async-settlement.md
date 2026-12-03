@@ -1,5 +1,16 @@
 # Prioritize atomic settlement (2026-09-06)
 
+## Accepted timing authorization
+
+New acceptances use the 10/20/30-minute profile exactly. Their anchor may move
+at most five minutes from the taker's proposed anchor, must not be more than
+thirty seconds ahead of the receiver's clock, and must leave the entire recovery
+window within the original signed order's expiry. The order deadline is saved
+when the session is created and cannot change. Legacy sessions lacking this
+field use their saved reservation deadline as a conservative authorization cap;
+their existing journals remain available for recovery. Extended historical
+profiles are readable but cannot be newly negotiated.
+
 ## Refund waiting
 
 After entering recovery, a session waiting for its refund deadline is idle.

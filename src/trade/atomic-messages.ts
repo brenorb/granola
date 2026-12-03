@@ -346,12 +346,12 @@ function reserveAccept(value: unknown): ReserveAcceptBody {
   const locktimeGap = long - short;
   if (
     makerCutoff !== short - 120 ||
-    (locktimeGap !== 600 && locktimeGap !== 3 * 86_400) ||
+    locktimeGap !== 600 ||
     takerCutoff !== long - 120
   ) {
     throw new Error("Settlement deadline profile is invalid");
   }
-  if (reservationExpiry < long + 600) {
+  if (reservationExpiry !== long + 600) {
     throw new Error("Reservation expiry does not cover the recovery window");
   }
   if (body.maker_cashu_pubkey === body.maker_refund_pubkey) {
@@ -552,7 +552,7 @@ export async function validateAtomicSwapMessage(
   }
   if (type === "reserve_accept") {
     const body = parsedBody as ReserveAcceptBody;
-    if (body.maker_claim_cutoff <= sentAt) {
+    if (body.maker_claim_cutoff <= sentAt || body.short_locktime > sentAt + 630) {
       throw new Error("Settlement deadlines are already unsafe at acceptance");
     }
     if (body.base_lock.token_commitment !== await sha256Text(body.base_lock.cashu_token)) {

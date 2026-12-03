@@ -1136,6 +1136,7 @@ function assertSession(value: unknown): asserts value is TradeSession {
   ) throw new Error("Trade projection revision is invalid");
   const createdAt = safeTime(session.createdAt, "Trade creation time");
   const updatedAt = safeTime(session.updatedAt, "Trade update time");
+  if (session.orderExpiresAt !== undefined) safeTime(session.orderExpiresAt, "Original order expiry");
   if (updatedAt < createdAt) throw new Error("Trade update time is invalid");
 
   const terms = object(session.terms, "Trade terms");
@@ -1173,6 +1174,9 @@ function assertSession(value: unknown): asserts value is TradeSession {
   ) throw new Error("Settlement plan profile is invalid");
 
   const evidence = object(session.evidence, "Trade evidence");
+  if (session.orderExpiresAt !== undefined && (plan.reservationExpiresAt as number) > (session.orderExpiresAt as number)) {
+    throw new Error("Settlement recovery exceeds the original order expiry");
+  }
   exactKeys(evidence, [
     "makerPubkey",
     "commitments",
@@ -1724,6 +1728,7 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
     "reservationId",
     "role",
     "orderAddress",
+    "orderExpiresAt",
     "offeredProjectionId",
     "offeredProjectionRevision",
     "createdAt"

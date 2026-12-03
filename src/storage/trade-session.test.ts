@@ -429,6 +429,20 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
+  it("pins the original order expiry and rejects a recovery window beyond it", async () => {
+    const repository = new TradeSessionRepository(new MemoryStorageDriver());
+    const initial = await revisionZeroTaker();
+    expect(initial.orderExpiresAt).toBeDefined();
+    await repository.save(initial, null);
+    const changed = structuredClone(initial);
+    changed.revision++;
+    changed.orderExpiresAt!++;
+    await expect(repository.save(changed, initial.revision)).rejects.toThrow(/orderExpiresAt/);
+    const tooShort = structuredClone(initial);
+    tooShort.orderExpiresAt = initial.plan.reservationExpiresAt - 1;
+    await expect(new TradeSessionRepository(new MemoryStorageDriver()).save(tooShort, null)).rejects.toThrow(/original order expiry/);
+  });
+
   it("persists recovery completion only after matching spent observations for both legs", async () => {
     const repository = new TradeSessionRepository(new MemoryStorageDriver());
     const recovering = structuredClone(session);

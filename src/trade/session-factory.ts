@@ -304,6 +304,7 @@ function baseSession(input: {
     role: input.role,
     phase: "negotiating",
     orderAddress: input.order.address,
+    orderExpiresAt: input.order.state.expires_at,
     orderSide: input.order.state.side,
     offeredProjectionId: input.order.eventId,
     offeredProjectionRevision: input.order.state.revision,

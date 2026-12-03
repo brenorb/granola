@@ -24,6 +24,24 @@ export interface SettlementPlanInput {
   orderExpiresAt: number;
 }
 
+/** Validate a peer's deadlines against the authorization saved before negotiation. */
+export function assertAcceptedSettlementPlan(
+  plan: SettlementPlan,
+  input: { now: number; createdAt: number; proposedAnchor: number; orderExpiresAt: number }
+): void {
+  const now = unixTime(input.now, "Acceptance clock");
+  Object.values(plan).forEach(value => unixTime(value, "Accepted settlement deadline"));
+  if (plan.shortLocktime !== plan.anchor + 600 || plan.longLocktime !== plan.anchor + 1200 ||
+    plan.reservationExpiresAt !== plan.anchor + 1800 ||
+    plan.makerClaimCutoff !== plan.shortLocktime - 120 ||
+    plan.takerClaimCutoff !== plan.longLocktime - 120 || plan.refundGuardSeconds !== 60 ||
+    plan.anchor < input.createdAt - 30 || plan.anchor > now + 30 ||
+    plan.anchor > input.proposedAnchor + 300 || now >= plan.makerClaimCutoff ||
+    plan.reservationExpiresAt > input.orderExpiresAt) {
+    throw new Error("Accepted settlement deadlines exceed the authorized policy");
+  }
+}
+
 const SHORT_LOCK_SECONDS = 10 * 60;
 const LONG_LOCK_SECONDS = 20 * 60;
 const RESERVATION_SECONDS = 30 * 60;

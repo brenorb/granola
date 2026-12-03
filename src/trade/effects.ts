@@ -1,5 +1,5 @@
 import { bothLegsSpent, usesDirectRouting } from "./coordinator-plan.js";
-import { slotLeg, TradeRecoveryPendingError } from "./model.js";
+import { assertAcceptedSettlementPlan, slotLeg, TradeRecoveryPendingError } from "./model.js";
 import {
   getPubKeyFromPrivKey,
   verifyHTLCHash
@@ -1539,10 +1539,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       const acceptedPlan = acceptance === null
         ? session.plan
         : {
-            anchor: acceptance.short_locktime -
-              (acceptance.long_locktime - acceptance.short_locktime === 3 * 86_400
-                ? 4 * 86_400
-                : 600),
+            anchor: acceptance.short_locktime - 600,
             shortLocktime: acceptance.short_locktime,
             makerClaimCutoff: acceptance.maker_claim_cutoff,
             longLocktime: acceptance.long_locktime,
@@ -1550,6 +1547,10 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
             reservationExpiresAt: acceptance.reservation_expires_at,
             refundGuardSeconds: 60 as const
           };
+      if (acceptance !== null) assertAcceptedSettlementPlan(acceptedPlan, {
+        now, createdAt: session.createdAt, proposedAnchor: session.plan.anchor,
+        orderExpiresAt: session.orderExpiresAt ?? session.plan.reservationExpiresAt
+      });
       const expected = expectedLock({
         ...session,
         plan: acceptedPlan,
@@ -1618,17 +1619,19 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
     next.phase = rootPhase(choreography);
     if (message.type === "reserve_accept") {
       const body = message.body as AtomicSwapBody<"reserve_accept">;
-      const locktimeGap = body.long_locktime - body.short_locktime;
       next.plan = {
-        anchor: body.short_locktime -
-          (locktimeGap === 3 * 86_400 ? 4 * 86_400 : 600),
-          shortLocktime: body.short_locktime,
+        anchor: body.short_locktime - 600,
+        shortLocktime: body.short_locktime,
         makerClaimCutoff: body.maker_claim_cutoff,
         longLocktime: body.long_locktime,
         takerClaimCutoff: body.taker_claim_cutoff,
         reservationExpiresAt: body.reservation_expires_at,
         refundGuardSeconds: 60
       };
+      assertAcceptedSettlementPlan(next.plan, {
+        now, createdAt: session.createdAt, proposedAnchor: session.plan.anchor,
+        orderExpiresAt: session.orderExpiresAt ?? session.plan.reservationExpiresAt
+      });
       next.reserveProjectionId = body.reserve_projection_id;
       next.reserveProjectionRevision = body.reserve_revision;
       next.evidence.reserveProjectionId = body.reserve_projection_id;
