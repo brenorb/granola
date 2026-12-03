@@ -38,6 +38,12 @@ maker-authorized public release. Regression tests cover exact-journal retention
 across reload, mutation/drop rejection, restore without resubmission, cancellation
 before execution, refund precedence, and timed mint-evidence retries.
 
+The browser also retries failures of due recovery actions through the existing
+five-second watchdog. A failed attempt does not consume the progress allowance.
+After restoring a claim response and crediting its exact outputs, recovery
+collects fresh mint spend/witness evidence before reporting a filled settlement.
+Mint output restoration alone is never treated as independent spend evidence.
+
 ## Durable public outbox
 
 The existing per-order outbox stores the latest complete signed projection. Financial

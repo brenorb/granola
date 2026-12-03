@@ -288,6 +288,22 @@ export function nextCoordinatorAction(
     deferred.operation.status !== "wallet_applied";
   const deferredAction: CoordinatorAction = deferred?.operation.status === "completed"
     ? { kind: "reconcile_recovery_operation" } : { kind: "recover_cashu_operation" };
+  if (recovering && deferred?.operation.status === "completed") return deferredAction;
+  if (recovering && bothLegsSpent(session) && !pendingRecovery && cashu?.status !== "prepared") {
+    if (terminal(session)) return { kind: "none" };
+    if (usesDirectRouting(session)) {
+      return session.role === "maker" && session.fillProjectionId === null
+        ? { kind: "stage_order_fill" } : { kind: "complete_settlement" };
+    }
+    if (session.role === "taker") return { kind: "verify_order_fill" };
+    if (publication?.operation === "reserve") {
+      return { kind: publication.status === "committed" ? "clear_order_publication"
+        : publication.status === "staged" ? "publish_order_projection" : "commit_order_publication" };
+    }
+    if (session.fillProjectionId === null) return { kind: "stage_order_fill" };
+    return { kind: publication?.status === "committed" ? "complete_settlement"
+      : publication?.status === "acknowledged" ? "commit_order_publication" : "publish_order_projection" };
+  }
   if (recovering && cashu?.status === "prepared") {
     if (cashu.kind !== "refund") return { kind: "enter_recovery" };
     if (unsafePreparedOperation(session, now)) return { kind: "none" };
@@ -305,6 +321,10 @@ export function nextCoordinatorAction(
   if (recovering && cashu?.status !== "prepared" &&
     !(cashu?.status === "wallet_applied" && cashu.kind === "refund")) {
     if (exactCommittedRelease(session)) return { kind: "none" };
+    if (deferred?.operation.status === "wallet_applied" && deferred.operation.kind === "claim" &&
+      !independentlySpent(session, deferred.operation.leg)) {
+      return { kind: legSlot(session, deferred.operation.leg) === "base" ? "observe_base" : "observe_quote" };
+    }
     const due = recoveryAction(session, now);
     if (due) return due;
     if (deferred?.cancelled && session.privateState.legs[slotLeg(session, session.role === "maker" ? "base" : "quote")].token === null) {

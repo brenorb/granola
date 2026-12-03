@@ -16,6 +16,7 @@ import type {
   TradeTranscriptJournal
 } from "../trade/session.js";
 import { TRADE_MESSAGE_TYPES } from "../trade/messages.js";
+import { bothLegsSpent } from "../trade/coordinator-plan.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
 import type { StorageDriver } from "./wallet-repository.js";
 
@@ -1734,6 +1735,8 @@ function assertMonotonicUpdate(current: TradeSession, next: TradeSession): void 
   if (
     next.phase !== current.phase &&
     !HAPPY_PATH_PHASES.has(`${current.phase}:${next.phase}`) &&
+    !(["waiting_base_refund", "waiting_quote_refund", "waiting_base_claim"].includes(current.phase) &&
+      next.phase === "filled" && bothLegsSpent(next)) &&
     !(["waiting_base_refund", "waiting_quote_refund"].includes(next.phase) &&
       next.privateState.transcript.choreography.phase === "refunding") &&
     next.phase !== "frozen"

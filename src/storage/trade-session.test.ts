@@ -429,6 +429,35 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
+  it("persists recovery completion only after matching spent observations for both legs", async () => {
+    const repository = new TradeSessionRepository(new MemoryStorageDriver());
+    const recovering = structuredClone(session);
+    recovering.phase = "waiting_base_refund";
+    recovering.privateState.transcript.choreography.phase = "refunding";
+    recovering.privateState.outbox = null;
+    recovering.privateState.cashuOperation = null;
+    await repository.save(recovering, null);
+    const next = structuredClone(recovering);
+    next.revision++;
+    next.updatedAt++;
+    next.phase = "filled";
+    next.privateState.transcript.choreography.phase = "settled";
+    await expect(repository.save(next, recovering.revision)).rejects.toThrow(/phase/i);
+    for (const leg of ["base", "quote"] as const) {
+      const evidence = next.evidence.legs[leg];
+      evidence.mintState = "SPENT";
+      evidence.proofCount = 1;
+      evidence.observedAt = next.updatedAt;
+      evidence.spendCommitment = "0e".repeat(32);
+      next.privateState.legs[leg].observations.push({
+        observedAt: next.updatedAt, state: "SPENT", proofCount: 1,
+        witnessCommitment: evidence.spendCommitment
+      });
+    }
+    await repository.save(next, recovering.revision);
+    expect((await repository.get(sessionId))?.phase).toBe("filled");
+  });
+
   it("retains an exact interrupted mint journal across recovery and rejects its loss or mutation", async () => {
     const driver = new MemoryStorageDriver();
     const repository = new TradeSessionRepository(driver);

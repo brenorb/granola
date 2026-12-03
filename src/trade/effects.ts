@@ -748,7 +748,8 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
   ): Promise<TradeSession> {
     if (
       session.role !== "taker" ||
-      session.privateState.transcript.choreography.phase !== "settling" ||
+      (session.privateState.transcript.choreography.phase !== "settling" &&
+        !(session.privateState.transcript.choreography.phase === "refunding" && bothLegsSpent(session))) ||
       session.fillProjectionId !== null ||
       session.evidence.fillProjectionId !== null
     ) {

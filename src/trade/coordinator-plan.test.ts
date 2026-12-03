@@ -296,6 +296,21 @@ function setWalletAppliedRefund(
 }
 
 describe("atomic swap coordinator action planning", () => {
+  it("checks fresh spent evidence after recovering a lost claim response", () => {
+    const current = session("taker", "refunding");
+    current.phase = "waiting_quote_refund";
+    current.privateState.transcript.choreography.takerResponseRelays = ["wss://inbox.example"];
+    current.privateState.recoveryOperation = {
+      operation: { status: "wallet_applied", kind: "claim", leg: "base", inputsReserved: true } as never,
+      cancelled: false
+    };
+    markLockReady(current, "base");
+    markSpent(current, "quote");
+    expect(nextCoordinatorAction(current, current.plan.takerClaimCutoff + 1).kind).toBe("observe_base");
+    markSpent(current, "base");
+    expect(nextCoordinatorAction(current, current.plan.takerClaimCutoff + 1).kind).toBe("complete_settlement");
+  });
+
   it("finishes taker recovery after wallet credit without refunding the same token twice", () => {
     const current = session("taker", "refunding");
     current.phase = "waiting_quote_refund";

@@ -586,6 +586,21 @@ describe("BrowserTradeController", () => {
     expect(api.advanceTrade).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps retrying a due refund through mint outages", async () => {
+    const wait = vi.fn(async () => undefined);
+    const { controller, api } = setup({ wait });
+    const recovering = { ...view(), phase: "waiting_quote_refund" as const };
+    api.getTrade.mockResolvedValue(recovering);
+    let failures = 0;
+    api.advanceTrade.mockImplementation(async () => {
+      if (++failures <= 205) throw new Error("Synthetic mint outage");
+      return { ...view(1), phase: "released" };
+    });
+    await expect(controller.runUntilSettled(sessionId)).rejects.toThrow("terminal phase released");
+    expect(api.advanceTrade).toHaveBeenCalledTimes(206);
+    expect(wait).toHaveBeenCalledTimes(205);
+  });
+
   it("keeps settling while a live inbox subscription is still connecting", async () => {
     let releaseSubscription!: () => void;
     const subscriptionGate = new Promise<void>((resolve) => {

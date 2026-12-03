@@ -295,12 +295,15 @@ export class BrowserTradeController {
         actions += 1;
         idlePolls = 0;
       } catch (error) {
-        if (!(error instanceof TradeRecoveryPendingError) && !PEER_WAIT_MESSAGES.has(messageOf(error))) {
+        const recovering = ["waiting_base_refund", "waiting_quote_refund", "waiting_base_claim"].includes(current.phase);
+        if (!recovering && !(error instanceof TradeRecoveryPendingError) && !PEER_WAIT_MESSAGES.has(messageOf(error))) {
           throw error;
         }
         idlePolls += 1;
         if (idlePolls >= 2_400) {
-          throw new Error("Trade peer did not respond before the agent deadline");
+          throw new Error(recovering
+            ? "Trade recovery did not finish before the agent deadline; its checkpoints remain saved"
+            : "Trade peer did not respond before the agent deadline");
         }
         await this.waitForSettlementSignal(sessionId, observedSignal);
         const observed = await this.api.getTrade(sessionId);
