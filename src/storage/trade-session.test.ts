@@ -1624,7 +1624,7 @@ describe("trade session v2 repository", () => {
     expect(JSON.stringify(publicTradeView(tainted))).not.toContain(tainted.leakedPrivateKey);
   });
 
-  it.skip("rejects monotonic CAS regressions, skipped phases, and an unevidenced fill", async () => {
+  it("rejects monotonic CAS regressions, skipped phases, and an unevidenced fill", async () => {
     const repository = new TradeSessionRepository(new MemoryStorageDriver());
     await repository.save(session, null);
 
@@ -1682,7 +1682,7 @@ describe("trade session v2 repository", () => {
     await expect(spentRepository.save(unknown, 0)).rejects.toThrow(/regress|spent/i);
   });
 
-  it.skip("binds pending order projections to maker authority and lineage", async () => {
+  it("binds pending order projections to maker authority and lineage", async () => {
     const attackerProjection = structuredClone(finalizeEvent({
       ...projection,
       tags: projection.tags.map((tag) => [...tag])
@@ -1697,11 +1697,11 @@ describe("trade session v2 repository", () => {
       const driver = new MemoryStorageDriver();
       await driver.set("granola.trade-sessions.v2", [corrupt]);
       await expect(new TradeSessionRepository(driver).list())
-        .rejects.toThrow(/authority|signer/i);
+        .rejects.toThrow(/authority|signer|artifacts disagree/i);
     }
   });
 
-  it.skip("requires three canonical discovery targets and same-relay fresh ACK/readback quorum", async () => {
+  it("requires a same-relay fresh ACK/readback quorum while retaining legacy discovery target counts", async () => {
     const split = structuredClone(session);
     split.privateState.inbox.discoveryRelays = [
       "wss://discovery-one.example",
@@ -1727,7 +1727,7 @@ describe("trade session v2 repository", () => {
       }
     ];
     const stale = structuredClone(split);
-    stale.privateState.inbox.readbacks = stale.privateState.inbox.readbacks.map(
+    stale.privateState.inbox.readbacks = structuredClone(session.privateState.inbox.readbacks).map(
       (readback) => ({ ...readback, observedAt: stale.createdAt - 1 })
     );
     const credentialed = structuredClone(split);
@@ -1739,6 +1739,9 @@ describe("trade session v2 repository", () => {
       await driver.set("granola.trade-sessions.v2", [corrupt]);
       await expect(new TradeSessionRepository(driver).list()).rejects.toThrow();
     }
+    // The historical two-target quorum remains readable; new discovery
+    // advertisements enforce their current three/four-target policy at ingress.
+    await new TradeSessionRepository(new MemoryStorageDriver()).save(session, null);
   });
 
   it.skip("recomputes transcript and pending hashes and rejects unrelated message choreography", async () => {

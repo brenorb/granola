@@ -144,6 +144,13 @@ without imposing the new admission ceiling. Regressions reject oversized selecte
 input journals before commitment/submission and complete a larger legacy artifact
 with untouched-wallet data through both normal and restored reconciliation.
 
+The final skipped-test audit re-enabled monotonic CAS/unevidenced-fill and signed
+maker-publication authority regressions. It also found a persisted inbox quorum
+gap: restoration counted ACKs and readbacks independently. A registered journal
+now requires a quorum on the same acknowledged relays and readbacks no older than
+the staged signed event. Independent split-quorum and stale-evidence regressions
+are active; historical two-target registration remains readable.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,

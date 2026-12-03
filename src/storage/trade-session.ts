@@ -856,7 +856,8 @@ function validateInbox(value: unknown): asserts value is TradeInboxJournal {
       registeredAt < acknowledgedAt
     ))
   ) throw new Error("Trade inbox timestamps are invalid");
-  const successfulReceiptCount = receipts.filter(({ ok }) => ok).length;
+  const acknowledgedRelays = new Set(receipts.filter(({ ok }) => ok).map(receipt => receipt.relay));
+  const successfulReceiptCount = acknowledgedRelays.size;
   if (inbox.status === "staged") {
     if (inbox.acknowledgedAt !== null ||
       readbacks.length !== 0 || inbox.registeredAt !== null) {
@@ -871,10 +872,11 @@ function validateInbox(value: unknown): asserts value is TradeInboxJournal {
     }
   } else if (inbox.status === "registered") {
     if (
-      readbacks.filter((readback) => readback.found).length < quorum ||
+      readbacks.filter(readback => readback.found && acknowledgedRelays.has(readback.relay as string)).length < quorum ||
       inbox.registeredAt === null ||
       readbacks.some((readback) =>
         (readback.found && canonicalJson(readback.event) !== canonicalJson(event)) ||
+        (readback.found && (readback.observedAt as number) < Math.max(stagedAt, event.created_at as number)) ||
         (readback.observedAt as number) > (inbox.registeredAt as number)
       )
     ) throw new Error("Registered trade inbox lacks exact readback evidence");
