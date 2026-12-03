@@ -6,6 +6,7 @@ import {
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 
 import { normalizeMintUrl } from "../core/wallet.js";
+import { assertSupportedTradeUnits } from "../core/market.js";
 import { isAvailableOrderState, type OrderRecord } from "../order/model.js";
 import {
   advanceAtomicSwapChoreography,
@@ -85,6 +86,7 @@ const defaultEntropy: SessionFactoryEntropy = {
 };
 
 function canonicalMarket(input: SessionMarketSelection): SessionMarketSelection {
+  assertSupportedTradeUnits(input.baseUnit, input.quoteUnit);
   const baseMint = normalizeMintUrl(input.baseMint);
   const quoteMint = normalizeMintUrl(input.quoteMint);
   if (baseMint !== input.baseMint || quoteMint !== input.quoteMint) {

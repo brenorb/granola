@@ -88,6 +88,8 @@ function expected(message: GranolaTradeMessage, extra: Partial<Parameters<typeof
 
 describe("strict Granola NIP-17 messages", () => {
   it("binds the integer BTC price to the truncated quote amount", async () => {
+    await expect(termsHash({ ...terms, base_unit: "msat" })).rejects.toThrow("SAT/USD trades only");
+    await expect(termsHash({ ...terms, quote_unit: "sat" })).rejects.toThrow("SAT/USD trades only");
     await expect(termsHash({
       ...terms,
       base_amount: "200",

@@ -426,6 +426,10 @@ describe("trade start API", () => {
       .not.toContain(session.privateState.nostrPrivateKey);
   });
 
+  it("rejects a custom msat market before network or funding work", () => {
+    expect(() => options({ market: { ...market, baseUnit: "msat" } })).toThrow("SAT/USD trades only");
+  });
+
   it("starts a taker session only after exact market preflight and quote balance", async () => {
     let selectedMarket: SessionMarketSelection | undefined;
     const capturingFactory: TradeSessionFactoryPort = {

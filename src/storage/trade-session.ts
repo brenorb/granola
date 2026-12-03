@@ -4,6 +4,7 @@ import { getEventHash, getPublicKey, verifyEvent } from "nostr-tools";
 import { normalizePublicRelay } from "../nostr/relay.js";
 import { canonicalJson } from "../core/canonical-json.js";
 import { withSharedLock } from "../core/lock.js";
+import { assertSupportedTradeUnits } from "../core/market.js";
 import type { NostrEvent } from "../order/events.js";
 import type {
   CashuOperationJournal,
@@ -1149,6 +1150,7 @@ function assertSession(value: unknown): asserts value is TradeSession {
   if (updatedAt < createdAt) throw new Error("Trade update time is invalid");
 
   const terms = object(session.terms, "Trade terms");
+  assertSupportedTradeUnits(terms.baseUnit, terms.quoteUnit);
   normalizedHttps(terms.baseMint, "Base mint");
   normalizedHttps(terms.quoteMint, "Quote mint");
   if (

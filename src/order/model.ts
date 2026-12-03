@@ -1,4 +1,5 @@
 import { normalizeMintUrl } from "../core/wallet.js";
+import { assertSupportedTradeUnits } from "../core/market.js";
 
 export type OrderSide = "buy" | "sell";
 export type ExecutionCondition = "all_or_none" | "partial";
@@ -201,6 +202,7 @@ export function createOrderState(input: CreateOrderInput): OrderState {
   }
   const baseUnit = canonicalUnit(input.baseUnit);
   const quoteUnit = canonicalUnit(input.quoteUnit);
+  assertSupportedTradeUnits(baseUnit, quoteUnit);
   const offeredUnit = canonicalUnit(input.offered.unit);
   const requestedUnit = canonicalUnit(input.requested.unit);
   if (baseUnit === quoteUnit) throw new Error("Base and quote units must differ");
@@ -390,6 +392,7 @@ export function releaseOrder(state: OrderState, input: ReleaseOrderInput): Order
 }
 
 function marketPreimage(market: ExactMarket): string {
+  assertSupportedTradeUnits(market.baseUnit, market.quoteUnit);
   return [
     "granola-market-v1",
     canonicalUnit(market.baseUnit),

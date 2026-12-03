@@ -41,6 +41,9 @@ outgoing lock execution rechecks its selected inputs before submission.
 These are individual API examples, not a script to execute from top to bottom.
 Cancellation requires an order owned by this wallet; taking requires a current
 counterparty order and sufficient funds. Inspect the book before either action.
+Protocol v1 trades support SAT/USD: base amounts are satoshis, quote amounts are
+USD cents, and prices are cents per BTC. Other wallet units may be imported or
+exported, but cannot be selected as a trade market.
 
 ```ts
 const state = await window.granola.getState();

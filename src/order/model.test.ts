@@ -20,6 +20,14 @@ const askOne = "11111111-1111-4111-8111-111111111111";
 const bidOne = "22222222-2222-4222-8222-222222222222";
 
 describe("Granola order model", () => {
+  it.each(["msat", "btc"])("rejects %s base amounts before applying satoshi price arithmetic", baseUnit => {
+    expect(() => createOrderState({
+      orderId: askOne, createdAt: 1_700_000_000, side: "sell", baseUnit, quoteUnit: "usd",
+      offered: { unit: baseUnit, mint: testnut }, requested: { unit: "usd", acceptableMints: [nofee] },
+      amount: "100000000", priceCentsPerBtc: "5000000"
+    })).toThrow("SAT/USD trades only");
+  });
+
   it.each([8_640_000_000_001, Number.MAX_SAFE_INTEGER])("rejects expiry outside JavaScript's supported dates (%s)", expiresAt => {
     expect(() => createOrderState({
       orderId: askOne, createdAt: 1_700_000_000, expiresAt, side: "sell",
