@@ -31,7 +31,7 @@ const LIVE_INBOX_BUFFER_LIMIT = 64;
 export class NostrTradeTransport {
   private readonly discoveryRelays: readonly string[];
   private readonly inboxRelays: readonly string[];
-  private readonly probeEvidence: ReadonlyMap<string, VerifiedInboxLiveProbeResult>;
+  private readonly probeEvidence: Map<string, VerifiedInboxLiveProbeResult>;
   private readonly liveInboxEvents = new Map<string, NostrEvent[]>();
 
   constructor(
@@ -62,6 +62,17 @@ export class NostrTradeTransport {
       throw new Error("Inbox relay live probe evidence contains a duplicate relay");
     }
     this.probeEvidence = new Map(entries);
+  }
+
+  recordProbe(evidence: VerifiedInboxLiveProbeResult): void {
+    assertVerifiedInboxLiveProbe(evidence);
+    const relay = normalizeInboxListRelays([evidence.relay])[0]!;
+    if (evidence.relay !== relay || !Number.isSafeInteger(evidence.checkedAt) || evidence.checkedAt < 0 ||
+      !evidence.listReadback || !evidence.recipientReadback || !evidence.otherKeyExcluded) {
+      throw new Error("Inbox relay live probe evidence is invalid");
+    }
+    const previous = this.probeEvidence.get(relay);
+    if (!previous || evidence.checkedAt >= previous.checkedAt) this.probeEvidence.set(relay, evidence);
   }
 
   bufferLiveEvent(recipientPubkey: string, event: NostrEvent): void {

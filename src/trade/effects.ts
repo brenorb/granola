@@ -144,6 +144,7 @@ export interface GranolaCoordinatorEffectsOptions {
   makerIdentity: CoordinatorMakerIdentity;
   discoveryRelays: readonly string[];
   withWalletLock: WithWalletLock;
+  ensureRelayReady?: () => Promise<void>;
   entropy?: CoordinatorEffectsEntropy;
   commitment?: (value: string) => Promise<string>;
 }
@@ -532,6 +533,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
   private readonly makerIdentity: CoordinatorMakerIdentity;
   private readonly discoveryRelays: string[];
   private readonly withWalletLock: WithWalletLock;
+  private readonly ensureRelayReady: (() => Promise<void>) | undefined;
   private readonly entropy: CoordinatorEffectsEntropy;
   private readonly commitment: (value: string) => Promise<string>;
 
@@ -546,6 +548,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
     this.makerIdentity = options.makerIdentity;
     this.discoveryRelays = [...options.discoveryRelays];
     this.withWalletLock = options.withWalletLock;
+    this.ensureRelayReady = options.ensureRelayReady;
     this.entropy = options.entropy ?? defaultEntropy;
     this.commitment = options.commitment ?? sha256;
   }
@@ -604,6 +607,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
         return next;
       }
       case "stage_inbox_registration": {
+        if (this.ensureRelayReady) await this.ensureRelayReady();
         const key = bytes(session.privateState.nostrPrivateKey, "Trade Nostr private key");
         try {
           const event = this.nostr.createRegistration(key);
@@ -686,6 +690,11 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
   }
 
   async performExternal(input: CoordinatorExternalEffectInput): Promise<TradeSession> {
+    if (this.ensureRelayReady && ["publish_inbox_registration", "verify_inbox_registration", "deliver_outbox", "poll_inbox",
+      "stage_reserve_propose", "stage_reserve_accept", "stage_session_ack", "stage_base_lock",
+      "stage_base_lock_ack", "stage_quote_lock", "stage_quote_lock_ack"].includes(input.action.kind)) {
+      await this.ensureRelayReady();
+    }
     const outgoingType = OUTGOING_ACTIONS.get(input.action.kind);
     if (outgoingType !== undefined) {
       return this.stageOutgoing(input.session, outgoingType, input.now);

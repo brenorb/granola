@@ -416,6 +416,19 @@ describe("BrowserTradeController", () => {
     expect(api.advanceTrade).toHaveBeenCalledWith(advanced.sessionId);
   });
 
+  it("resumes financial recovery while the relay subscription is still pending", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const recovering = { ...view(), phase: "waiting_quote_refund" as const };
+    const { controller, api } = setup({ trades: [recovering], startGates: [gate] });
+    api.getTrade.mockResolvedValue(recovering);
+    api.advanceTrade.mockResolvedValue({ ...view(1), phase: "released" });
+    await controller.resume();
+    await vi.waitFor(() => expect(api.advanceTrade).toHaveBeenCalledOnce());
+    release();
+    controller.stop();
+  });
+
   it("automatically resumes a stalled taker settlement from its durable phase", async () => {
     const stalled = {
       ...view(),

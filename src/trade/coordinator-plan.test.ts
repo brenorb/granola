@@ -296,6 +296,12 @@ function setWalletAppliedRefund(
 }
 
 describe("atomic swap coordinator action planning", () => {
+  it("abandons expired setup before attempting relay initialization", () => {
+    const current = session("maker", "awaiting_base_lock");
+    current.privateState.inbox.status = "unregistered";
+    expect(nextCoordinatorAction(current, current.plan.makerClaimCutoff).kind).toBe("enter_recovery");
+  });
+
   it("checks fresh spent evidence after recovering a lost claim response", () => {
     const current = session("taker", "refunding");
     current.phase = "waiting_quote_refund";

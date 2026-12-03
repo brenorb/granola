@@ -108,6 +108,15 @@ function finalizeGift(recipient: string): NostrEvent {
 }
 
 describe("Nostr trade transport", () => {
+  it("admits only attested probes when a runtime becomes ready after initialization", () => {
+    const transport = new NostrTradeTransport(new MemoryInboxPort(), discovery, inboxes, () => now);
+    expect(() => transport.createRegistration(key(1))).toThrow(/fresh.*probe/i);
+    const evidence = probeEvidence()[0]!;
+    expect(() => transport.recordProbe({ ...evidence })).toThrow();
+    for (const probe of probeEvidence()) transport.recordProbe(probe);
+    expect(transport.createRegistration(key(1)).kind).toBe(10050);
+  });
+
   it("uses a directly authenticated response route without discovery and falls back for unsupported routes", async () => {
     const port = new MemoryInboxPort();
     const transport = new NostrTradeTransport(port, discovery, inboxes, () => now, probeEvidence());

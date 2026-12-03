@@ -109,6 +109,7 @@ export interface CreateBrowserTradeRuntimeInput {
 }
 
 export interface BrowserTradeRuntime {
+  ensureRelayReady(): Promise<void>;
   onRejectedProposal(proposal: VerifiedInitialReserveProposal): Promise<void>;
   api: TradeApi;
   sessions: TradeSessionRepository;
@@ -135,23 +136,31 @@ export async function createBrowserTradeRuntime(
     inboxPort.warmConnections([inboxRelay]);
     window.addEventListener("pagehide", () => inboxPort.dispose(), { once: true });
   }
-  const probe = await probeTradeInboxRelay({
-    relay: inboxRelay,
-    port: inboxPort,
-    now: currentTime,
-    ...(input.generateSecretKey
-      ? { generateSecretKey: input.generateSecretKey }
-      : {})
-  });
-  // Let the order-book sockets connect before adding spare sockets to those hosts.
-  if (inboxPort instanceof NostrToolsInboxRelayPort) inboxPort.warmConnections(discoveryRelays);
   const transport = new NostrTradeTransport(
     inboxPort,
     discoveryRelays,
     [inboxRelay],
-    now,
-    [probe]
+    now
   );
+  let probing: Promise<void> | undefined;
+  let verifiedAt: number | undefined;
+  const ensureRelayReady = (): Promise<void> => {
+    const at = now();
+    if (verifiedAt !== undefined && verifiedAt <= at + 300 && at - verifiedAt <= 86_400) return Promise.resolve();
+    if (probing) return probing;
+    const pending = probeTradeInboxRelay({
+      relay: inboxRelay, port: inboxPort, now: at,
+      ...(input.generateSecretKey ? { generateSecretKey: input.generateSecretKey } : {})
+    }).then(probe => {
+      transport.recordProbe(probe);
+      verifiedAt = probe.checkedAt;
+      if (inboxPort instanceof NostrToolsInboxRelayPort) inboxPort.warmConnections(discoveryRelays);
+    }).finally(() => { if (probing === pending) probing = undefined; });
+    probing = pending;
+    return pending;
+  };
+  // Local mint recovery never waits for relay liveness or an initial network probe.
+  void ensureRelayReady().catch(() => undefined);
   const sessions = new TradeSessionRepository(
     input.driver,
     (action) => withTradeSessionStorageLock(input.profile, action)
@@ -168,7 +177,8 @@ export async function createBrowserTradeRuntime(
     reservations,
     makerIdentity: input.makerIdentity,
     discoveryRelays,
-    withWalletLock: (action) => withWalletLock(input.profile, action)
+    withWalletLock: (action) => withWalletLock(input.profile, action),
+    ensureRelayReady
   });
   const coordinator = new TradeCoordinator({
     repository: sessions,
@@ -225,6 +235,7 @@ export async function createBrowserTradeRuntime(
   flushReplies();
 
   return {
+    ensureRelayReady,
     api: new TradeApi({
       coordinator,
       orders: input.orderService,

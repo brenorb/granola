@@ -229,6 +229,7 @@ function tradeController(): Promise<BrowserTradeController> {
       profileAction: (action) => debugTimeline!.action(action)
     } : {})
   }).then((runtime) => new BrowserTradeController({
+    ensureRelayReady: runtime.ensureRelayReady,
     api: runtime.api,
     sessions: runtime.sessions,
     transport: runtime.transport,
@@ -260,7 +261,10 @@ function tradeController(): Promise<BrowserTradeController> {
     ...(debugPerformance ? {
       profileInboxWait: (wait) => debugTimeline!.inboxWait(wait)
     } : {})
-  }));
+  })).catch(error => {
+    tradeControllerPromise = undefined;
+    throw error;
+  });
   return tradeControllerPromise;
 }
 

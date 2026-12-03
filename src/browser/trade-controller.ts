@@ -86,6 +86,7 @@ export interface BrowserTradeControllerOptions {
   inboxPort: BrowserInboxPort;
   inboxRelay: string;
   makerIdentity: Pick<MakerIdentity, "publicKey" | "useOrderSecretKey" | "listOrderIds">;
+  ensureRelayReady?: () => Promise<void>;
   now?: () => number;
   startSubscription?: StartSubscription;
   openProposal?: (
@@ -143,6 +144,7 @@ export class BrowserTradeController {
   private readonly inboxPort: BrowserTradeControllerOptions["inboxPort"];
   private readonly inboxRelay: string;
   private readonly makerIdentity: BrowserTradeControllerOptions["makerIdentity"];
+  private readonly ensureRelayReady: (() => Promise<void>) | undefined;
   private readonly now: () => number;
   private readonly startSubscription: StartSubscription;
   private readonly openProposal: NonNullable<
@@ -173,6 +175,7 @@ export class BrowserTradeController {
     this.inboxPort = options.inboxPort;
     this.inboxRelay = options.inboxRelay;
     this.makerIdentity = options.makerIdentity;
+    this.ensureRelayReady = options.ensureRelayReady;
     this.now = options.now ?? (() => Math.floor(Date.now() / 1_000));
     this.startSubscription = options.startSubscription ?? startTradeSubscription;
     this.openProposal = options.openProposal ??
@@ -209,7 +212,7 @@ export class BrowserTradeController {
 
   async advanceTrade(sessionId: string): Promise<PublicTradeView> {
     const trade = await this.api.advanceTrade(sessionId);
-    await this.ensureSessionSubscription(sessionId);
+    this.startSessionSubscriptionInBackground(sessionId);
     this.onChange(trade);
     return trade;
   }
@@ -218,14 +221,8 @@ export class BrowserTradeController {
     const trades = await this.api.listTrades();
     const makerWinners = this.makerSettlementWinners(trades);
     await Promise.all(trades.map(async (trade) => {
-      try {
-        await this.ensureSessionSubscription(trade.sessionId);
-      } catch (error) {
-        const reportError = trade.role === "maker"
-          ? this.onMakerError
-          : this.onError;
-        reportError(messageOf(error));
-      }
+      this.startSessionSubscriptionInBackground(trade.sessionId,
+        trade.role === "maker" ? this.onMakerError : this.onError);
       if (makerWinners.has(trade.sessionId)) {
         this.startSettlementInBackground(trade);
       } else if (trade.role === "taker" && this.isActive(trade)) {
@@ -408,6 +405,7 @@ export class BrowserTradeController {
   }
 
   async enableMaker(): Promise<MakerInboxStatus> {
+    await this.ensureRelayReady?.();
     const orderIds = await this.makerIdentity.listOrderIds();
     const makerSubscriptionKeys = new Set(
       orderIds.map((orderId) =>

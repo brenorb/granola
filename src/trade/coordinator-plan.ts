@@ -336,6 +336,12 @@ export function nextCoordinatorAction(
     (session.privateState.pendingIncoming !== null && now >= session.plan.makerClaimCutoff))) {
     return { kind: "enter_recovery" };
   }
+  const awaitingClaim = session.role === "taker" &&
+    ["settling", "awaiting_fill_request", "awaiting_settlement_ack"].includes(session.privateState.transcript.choreography.phase);
+  if (!recovering && session.privateState.inbox.status !== "registered" &&
+    now >= (awaitingClaim ? session.plan.takerClaimCutoff : session.plan.makerClaimCutoff)) {
+    return { kind: "enter_recovery" };
+  }
   if (cashu?.status === "wallet_applied" && cashu.kind === "refund") {
     const releasableRefund =
       session.role === "maker" &&

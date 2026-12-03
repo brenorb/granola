@@ -44,6 +44,21 @@ After restoring a claim response and crediting its exact outputs, recovery
 collects fresh mint spend/witness evidence before reporting a filled settlement.
 Mint output restoration alone is never treated as independent spend evidence.
 
+## Recovery without relay readiness
+
+Runtime construction exposes local journals and the coordinator immediately.
+The recipient-only live relay probe runs independently, can be retried after a
+failure, and refreshes before its evidence expires. Inbox setup, private message
+transport and maker enablement still require that verified probe. Expired setup
+selects recovery before attempting relay initialization. Mint observation,
+exact-output restoration, refunds and wallet reconciliation do not require it.
+Resuming a saved session starts financial recovery without awaiting subscription
+startup; subscription failures remain separate, retryable transport work.
+
+Regressions cover stalled/rejected probes, retry without rebuilding the runtime,
+rejection of unattested probe evidence, expired setup, and settlement resumption
+with a pending relay subscription.
+
 ## Durable public outbox
 
 The existing per-order outbox stores the latest complete signed projection. Financial

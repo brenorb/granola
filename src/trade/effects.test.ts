@@ -1190,6 +1190,18 @@ describe("GranolaCoordinatorEffects", () => {
     expect(cashu.completeOutgoingLock).not.toHaveBeenCalled();
   });
 
+  it("gates new inbox setup on relay readiness while leaving local recovery independent", async () => {
+    const { effects } = harness();
+    const ensureRelayReady = vi.fn(async () => { throw new Error("Synthetic relay outage"); });
+    Object.assign(effects, { ensureRelayReady });
+    const current = baseSession();
+    await expect(effects.applyLocal({ session: current, action: { kind: "stage_inbox_registration" }, now: NOW }))
+      .rejects.toThrow("Synthetic relay outage");
+    ensureRelayReady.mockClear();
+    await effects.applyLocal({ session: current, action: { kind: "enter_recovery" }, now: NOW });
+    expect(ensureRelayReady).not.toHaveBeenCalled();
+  });
+
   it("persists a redacted validation rejection and leaves recovery selectable", async () => {
     const { effects } = harness();
     const current = baseSession();

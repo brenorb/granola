@@ -19,7 +19,8 @@ import {
 } from "../storage/wallet-repository.js";
 import {
   createBrowserTradeRuntime,
-  probeTradeInboxRelay
+  probeTradeInboxRelay,
+  type BrowserInboxPort
 } from "./trade-runtime.js";
 
 const now = 1_800_000_000;
@@ -85,7 +86,44 @@ const silentOrderRelays: OrderRelayPort = {
   queryOrder: vi.fn(async () => [])
 };
 
+function runtimeWithPort(port: BrowserInboxPort) {
+  const driver = new MemoryStorageDriver();
+  const wallet = new WalletRepository(driver);
+  const identity = new MakerIdentity(driver);
+  const orderService = new NostrOrderService(identity, silentOrderRelays);
+  const orderOutbox = new OrderOutboxRepository(driver);
+  const orderApi = new OrderApi(identity, orderService, () => now,
+    () => "11111111-1111-4111-8111-111111111111", orderOutbox);
+  return createBrowserTradeRuntime({ profile: "offline", driver, wallet, makerIdentity: identity,
+    orderService, orderOutbox, orderApi, inboxPort: port, inboxRelay: relay, now: () => now });
+}
+
 describe("browser trade runtime", () => {
+  it("opens local recovery before a stalled relay probe completes", async () => {
+    const port = new ProbePort();
+    let release!: (value: InboxRelayCapabilities) => void;
+    vi.spyOn(port, "info").mockImplementation(() => new Promise(resolve => { release = resolve; }));
+    const runtime = await runtimeWithPort(port);
+    expect(await runtime.api.listTrades()).toEqual([]);
+    expect(() => runtime.transport.createRegistration(key(9))).toThrow(/fresh.*probe/i);
+    release({ supportedNips: [17, 40, 42], authRequired: true });
+    await runtime.ensureRelayReady();
+    expect(runtime.transport.createRegistration(key(9)).kind).toBe(10050);
+  });
+
+  it("retries failed relay initialization without rebuilding the recovery runtime", async () => {
+    const port = new ProbePort();
+    const liveInfo = port.info.bind(port);
+    const info = vi.spyOn(port, "info").mockRejectedValue(new Error("Synthetic relay outage"));
+    const runtime = await runtimeWithPort(port);
+    expect(await runtime.api.listTrades()).toEqual([]);
+    await expect(runtime.ensureRelayReady()).rejects.toThrow("Synthetic relay outage");
+    info.mockImplementation(liveInfo);
+    await runtime.ensureRelayReady();
+    expect(runtime.transport.createRegistration(key(9)).kind).toBe(10050);
+    expect(info.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("proves recipient-only authenticated relay storage and zeroizes probe keys", async () => {
     const port = new ProbePort();
     const generated = [key(1), key(2), key(3), key(4)];
@@ -158,6 +196,7 @@ describe("browser trade runtime", () => {
     expect(runtime.inboxRelay).toBe(relay);
     expect(runtime.sessions).toBeDefined();
     expect(runtime.transport).toBeDefined();
+    await runtime.ensureRelayReady();
     expect(warm.mock.calls).toEqual([
       [[relay]],
       [["wss://one.example", "wss://two.example", "wss://three.example"]]
