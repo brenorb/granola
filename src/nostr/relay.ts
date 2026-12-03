@@ -3,7 +3,7 @@ import type { Filter } from "nostr-tools/filter";
 import { BoundedRelayPool } from "./bounded-pool.js";
 import { withDeadline } from "../core/deadline.js";
 import { EventCollectionBudget, withinEventBudget } from "./event-budget.js";
-import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
+import { RESOURCE_LIMITS, ResourceLimitError, boundedUrlText } from "../core/resource-limits.js";
 
 import type { NostrEvent } from "../order/events.js";
 
@@ -58,6 +58,7 @@ function uniqueEvents(events: NostrEvent[]): NostrEvent[] {
 }
 
 export function normalizePublicRelay(value: string): string {
+  boundedUrlText(value);
   let url: URL;
   try {
     url = new URL(value);
@@ -81,7 +82,7 @@ export function normalizePublicRelay(value: string): string {
     throw new Error("Nostr relay must be credential-free and have no query or fragment");
   }
   url.pathname = url.pathname.replace(/\/+$/, "");
-  return url.toString().replace(/\/$/, "");
+  return boundedUrlText(url.toString().replace(/\/$/, ""));
 }
 
 function validateRelays(relays: readonly string[]): string[] {

@@ -1,4 +1,4 @@
-import { CANONICAL_INTEGER_TEXT } from "../core/resource-limits.js";
+import { CANONICAL_INTEGER_TEXT, boundedUrlText } from "../core/resource-limits.js";
 import {
   Amount,
   CheckStateEnum,
@@ -162,6 +162,7 @@ function assertInvariant(condition: unknown, code: string): asserts condition {
 }
 
 function normalizedMintUrl(value: string): string {
+  boundedUrlText(value);
   let parsed: URL;
   try {
     parsed = new URL(value);
@@ -172,7 +173,7 @@ function normalizedMintUrl(value: string): string {
   assertInvariant(parsed.username === "" && parsed.password === "", "mint-url");
   assertInvariant(parsed.search === "" && parsed.hash === "", "mint-url");
   parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
-  return parsed.toString().replace(/\/$/, "");
+  return boundedUrlText(parsed.toString().replace(/\/$/, ""));
 }
 
 function canonicalUnit(value: string): string {

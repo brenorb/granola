@@ -95,6 +95,10 @@ describe("strict Granola NIP-17 messages", () => {
     }
     await expect(createTradeRumor(await proposal({ body: { scalar: "9".repeat(78) } }), takerKey)).resolves.toMatchObject({ kind: 14 });
   });
+  it("rejects oversized mint URL terms before hashing", async () => {
+    await expect(termsHash({ ...terms, base_mint: "https://offline.invalid/" + "x".repeat(2048) }))
+      .rejects.toThrow("Resource limit");
+  });
   it("rejects an oversized outgoing envelope before encryption or publication", async () => {
     const message = await proposal({ body: { cashu_token: `cashuB${"A".repeat(18_000)}` } });
     expect(() => assertTradeMessageCapacity(message)).toThrow("transport capacity");

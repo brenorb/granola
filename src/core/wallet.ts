@@ -1,4 +1,4 @@
-import { POSITIVE_INTEGER_TEXT } from "./resource-limits.js";
+import { POSITIVE_INTEGER_TEXT, boundedUrlText } from "./resource-limits.js";
 import { canonicalJson } from "./canonical-json.js";
 
 export interface StoredProof {
@@ -48,7 +48,7 @@ export function createEmptyWallet(): WalletState {
 }
 
 export function normalizeMintUrl(mintUrl: string): string {
-  const url = new URL(mintUrl.trim());
+  const url = new URL(boundedUrlText(mintUrl).trim());
   if (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "localhost")) {
     throw new Error("Mint URL must use HTTPS");
   }
@@ -56,7 +56,7 @@ export function normalizeMintUrl(mintUrl: string): string {
   url.hash = "";
   url.search = "";
   url.pathname = url.pathname.replace(/\/+$/, "");
-  return url.toString().replace(/\/$/, "");
+  return boundedUrlText(url.toString().replace(/\/$/, ""));
 }
 
 function asPositiveAmount(amount: string): bigint {

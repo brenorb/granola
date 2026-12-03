@@ -1,4 +1,4 @@
-import { CANONICAL_INTEGER_TEXT } from "../core/resource-limits.js";
+import { CANONICAL_INTEGER_TEXT, boundedUrlText } from "../core/resource-limits.js";
 import { PublicOperationError, publicRelayFailure } from "../core/public-error.js";
 import { finalizeEvent, getPublicKey, verifyEvent } from "nostr-tools";
 
@@ -94,6 +94,7 @@ function timestamp(value: number, label: string): number {
 }
 
 export function normalizeInboxRelay(value: string): string {
+  boundedUrlText(value);
   let parsed: URL;
   try {
     parsed = new URL(value);
@@ -110,7 +111,7 @@ export function normalizeInboxRelay(value: string): string {
     throw new Error("Inbox relay must be a credential-free wss:// URL without query or fragment");
   }
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");
-  return parsed.toString().replace(/\/$/, "");
+  return boundedUrlText(parsed.toString().replace(/\/$/, ""));
 }
 
 function normalizeRelays(

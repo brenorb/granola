@@ -1,4 +1,4 @@
-import { CANONICAL_INTEGER_TEXT } from "../core/resource-limits.js";
+import { CANONICAL_INTEGER_TEXT, boundedUrlText } from "../core/resource-limits.js";
 import {
   finalizeEvent,
   generateSecretKey,
@@ -245,7 +245,7 @@ function positiveInteger(value: unknown, label: string): bigint {
 
 function normalizedMint(value: unknown, label: string): string {
   if (typeof value !== "string") throw new Error(`${label} must be an HTTPS URL`);
-  const parsed = new URL(value);
+  const parsed = new URL(boundedUrlText(value));
   if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error(`${label} must be a normalized HTTPS URL`);
   }

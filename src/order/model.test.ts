@@ -26,6 +26,15 @@ describe("Granola order model", () => {
     expect(() => quoteAmountForSettlement("9".repeat(32), "9".repeat(32))).toThrow("Resource limit");
     expect(quoteAmountForSettlement("9007199254740993", "100000000")).toBe("9007199254740993");
   });
+  it("bounds mint fanout before normalization, hashing or market discovery", async () => {
+    const input = { orderId: askOne, createdAt: 1_700_000_000, side: "sell" as const,
+      baseUnit: "sat", quoteUnit: "usd", offered: { unit: "sat", mint: testnut },
+      requested: { unit: "usd", acceptableMints: Array(9).fill(nofee) as string[] }, amount: "1000", priceCentsPerBtc: "2000000" };
+    expect(() => createOrderState(input)).toThrow("Resource limit");
+    const state = createOrderState({ ...input, requested: { unit: "usd", acceptableMints: [nofee] } });
+    state.requested.acceptable_mints = input.requested.acceptableMints;
+    await expect(eligibleMarketIds(state)).rejects.toThrow("Resource limit");
+  });
   it.each(["msat", "btc"])("rejects %s base amounts before applying satoshi price arithmetic", baseUnit => {
     expect(() => createOrderState({
       orderId: askOne, createdAt: 1_700_000_000, side: "sell", baseUnit, quoteUnit: "usd",

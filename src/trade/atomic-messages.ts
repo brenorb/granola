@@ -1,4 +1,4 @@
-import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
+import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT, boundedUrlText } from "../core/resource-limits.js";
 import { verifyEvent } from "nostr-tools/pure";
 import { parseProjectionEvent, type NostrEvent } from "../order/events.js";
 import { normalizeInboxListRelays } from "../nostr/inbox.js";
@@ -252,6 +252,7 @@ function timestamp(value: unknown, label: string): number {
 
 function normalizedMint(value: unknown, label: string): string {
   if (typeof value !== "string") throw new Error(`${label} must be a normalized HTTPS URL`);
+  boundedUrlText(value);
   let parsed: URL;
   try {
     parsed = new URL(value);

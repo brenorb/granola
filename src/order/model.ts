@@ -155,6 +155,11 @@ function canonicalUnit(value: string): string {
   return unit;
 }
 
+function boundedMints(values: string[]): string[] {
+  if (!Array.isArray(values) || values.length > RESOURCE_LIMITS.acceptableMints) throw new ResourceLimitError();
+  return values;
+}
+
 function integer(value: string, label: string, allowZero = false): bigint {
   const pattern = allowZero ? CANONICAL_INTEGER_TEXT : POSITIVE_INTEGER_TEXT;
   if (!pattern.test(value)) throw new Error(`${label} must be a canonical integer string`);
@@ -238,7 +243,7 @@ export function createOrderState(input: CreateOrderInput): OrderState {
   }
 
   const acceptableMints = [...new Set(
-    input.requested.acceptableMints.map(normalizeMintUrl)
+    boundedMints(input.requested.acceptableMints).map(normalizeMintUrl)
   )].sort();
   if (acceptableMints.length === 0) throw new Error("At least one requested mint is required");
 
@@ -415,7 +420,7 @@ export async function marketId(market: ExactMarket): Promise<string> {
 }
 
 export async function eligibleMarketIds(state: OrderState): Promise<string[]> {
-  const markets: ExactMarket[] = state.requested.acceptable_mints.map((mint) =>
+  const markets: ExactMarket[] = boundedMints(state.requested.acceptable_mints).map((mint) =>
     state.side === "sell"
       ? {
           baseUnit: state.base_unit,

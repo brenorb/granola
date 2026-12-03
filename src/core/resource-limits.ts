@@ -35,6 +35,12 @@ export function boundedTextBytes(value: string, maxBytes: number): number {
   return bytes;
 }
 
+/** Check both raw input (before trimming/parsing) and a URL's expanded canonical form. */
+export function boundedUrlText(value: string): string {
+  boundedTextBytes(value, RESOURCE_LIMITS.urlCharacters);
+  return value;
+}
+
 /** Bound structure before serialization, crypto or deep cloning. Cycles exhaust a finite node/depth budget. */
 export function boundedJsonBytes(value: unknown, maxBytes: number): number {
   const pending: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }];

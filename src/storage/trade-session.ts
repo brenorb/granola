@@ -1,4 +1,4 @@
-import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
+import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT, boundedUrlText } from "../core/resource-limits.js";
 import { getPubKeyFromPrivKey, verifyHTLCHash } from "@cashu/cashu-ts";
 import { getEventHash, getPublicKey, verifyEvent } from "nostr-tools";
 
@@ -137,6 +137,7 @@ function uniqueStrings(
 
 function normalizedHttps(value: unknown, label: string): string {
   if (typeof value !== "string") throw new Error(`${label} is invalid`);
+  boundedUrlText(value);
   let parsed: URL;
   try {
     parsed = new URL(value);
@@ -236,6 +237,7 @@ function validateRelayList(
   }
   const relays = value.map((value) => {
     if (typeof value !== "string") throw new Error(`${label} is invalid`);
+    boundedUrlText(value);
     let normalized: string;
     try {
       if (allowLocalPublic) {
