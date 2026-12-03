@@ -4,6 +4,7 @@ import {
   OutputData,
   createHTLCsecret,
   hashToCurve,
+  serializeProofs,
   type P2PKOptions,
   type Proof,
   type ProofState,
@@ -326,7 +327,7 @@ describe("CashuTradeClient durable outgoing locks", () => {
     expect(wallet.completeSwap).toHaveBeenCalledTimes(1);
   });
 
-  it("returns only newly minted change in both normal and recovered reconciliation", async () => {
+  it.each([false, true])("returns only newly minted change in normal/restored reconciliation (legacy preview: %s)", async legacy => {
     const material = createHtlcMaterial();
     const { client, dependencies, wallet, change, locked } = harness(material.hash, true);
     const terms = expected(material.hash);
@@ -338,12 +339,22 @@ describe("CashuTradeClient durable outgoing locks", () => {
       C: `03${"08".repeat(32)}`
     });
     const prepared = await client.prepareOutgoingLock({ pocket: funding, expected: terms, now: 1000 });
-    const unselected = ordinaryProof(2, 8);
-    unselected.secret = "synthetic-unselected-secret";
-    vi.mocked(wallet.completeSwap).mockReset().mockResolvedValue({
-      keep: [unselected, ...change],
-      send: locked
-    });
+    if (legacy) {
+      const unselected = ordinaryProof(2, 8);
+      unselected.secret = "synthetic-unselected-secret";
+      prepared.preview.unselectedProofs = serializeProofs([unselected]);
+      // This offline harness's commitment provider returns the canonical input
+      // verbatim. Reconstruct an authentic historical artifact, including its
+      // original unselected field, rather than editing an authenticated journal.
+      prepared.operationCommitment = JSON.stringify({
+        ...JSON.parse(prepared.operationCommitment), preview: prepared.preview
+      });
+    }
+    // Match pinned SDK completeSwap: untouched proofs are echoed only when
+    // included in the supplied preview. New journals deliberately omit them.
+    vi.mocked(wallet.completeSwap).mockReset().mockImplementation(async preview => ({
+      keep: [...change, ...(preview.unselectedProofs ?? [])], send: locked
+    }));
     vi.mocked(dependencies.recover)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce({ keep: change, send: locked });

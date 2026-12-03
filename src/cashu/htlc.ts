@@ -48,11 +48,10 @@ export function serializeSwapPreview(preview: SwapPreview): SerializedSwapPrevie
     ...(preview.sendOutputs
       ? { sendOutputs: preview.sendOutputs.map((output) => OutputData.serialize(output)) }
       : {}),
+    // Untouched inputs remain in the wallet. Persist only the selected inputs
+    // and new outputs; the SDK otherwise echoes the entire unused wallet in keep.
     ...(preview.keepOutputs
       ? { keepOutputs: preview.keepOutputs.map((output) => OutputData.serialize(output)) }
-      : {}),
-    ...(preview.unselectedProofs
-      ? { unselectedProofs: serializeProofs(preview.unselectedProofs) }
       : {})
   };
 }

@@ -73,6 +73,14 @@ fit. The full-profile backup/reset workflow remains the way to retire a retained
 profile. Regressions cover all three creation paths, headroom accounting, retained
 and active limits, exact retries and encrypted financial-recovery updates.
 
+New Cashu swap checkpoints retain selected inputs and exact new outputs without
+copying the unused wallet into `unselectedProofs`. The pinned SDK spends only
+selected inputs and echoes untouched proofs in its return value when supplied;
+wallet reconciliation already retains those unrelated proofs. This keeps one
+small swap from duplicating a large wallet into its recovery journal. Legacy
+checkpoints still deserialize the optional field and filter echoed change.
+Serialization and normal/restored change regressions cover both representations.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,

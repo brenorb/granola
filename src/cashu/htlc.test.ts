@@ -4,6 +4,7 @@ import {
   OutputData,
   createHTLCsecret,
   hashToCurve,
+  serializeProofs,
   type P2PKOptions,
   type Proof,
   type ProofState,
@@ -178,8 +179,15 @@ describe("Cashu HTLC material and lock creation", () => {
     };
 
     const stored = serializeSwapPreview(preview);
+    expect(stored.unselectedProofs).toBeUndefined();
     expect(() => JSON.stringify(stored)).not.toThrow();
     const restored = deserializeSwapPreview(JSON.parse(JSON.stringify(stored)));
+    expect(restored.unselectedProofs).toBeUndefined();
+    // Historical checkpoints still deserialize their untouched proofs for the
+    // legacy SDK keep-result filter; they must remain recoverable without edits.
+    const legacy = deserializeSwapPreview({ ...stored, unselectedProofs: serializeProofs(preview.unselectedProofs!) });
+    expect(legacy.unselectedProofs?.length).toBe(1);
+    expect(legacy.unselectedProofs?.[0]?.secret === preview.unselectedProofs![0]!.secret).toBe(true);
 
     expect(restored.amount.toString()).toBe("2");
     expect(restored.fees.toString()).toBe("1");
