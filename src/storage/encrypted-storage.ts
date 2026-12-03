@@ -1,4 +1,5 @@
 import type { StorageDriver } from "./wallet-repository.js";
+import { withStorageLock } from "./mutation-lock.js";
 
 interface EncryptedEnvelope {
   version: 1;
@@ -73,7 +74,7 @@ export class EncryptedStorageDriver implements StorageDriver {
   }
 
   private async loadEncryptionKey(): Promise<CryptoKey> {
-    const key = await this.runExclusive(async () => {
+    const key = await this.runExclusive(() => withStorageLock(this.storage, `${this.namespace}-key`, async () => {
       const existing = await this.storage.get(this.keyStorageKey);
       if (existing !== undefined && existing !== null) {
         if (
@@ -93,7 +94,7 @@ export class EncryptedStorageDriver implements StorageDriver {
       );
       await this.storage.set(this.keyStorageKey, generated);
       return generated;
-    });
+    }));
     this.storage.invalidationSignal?.throwIfAborted();
     return key;
   }

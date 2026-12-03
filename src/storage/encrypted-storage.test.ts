@@ -4,6 +4,16 @@ import { EncryptedStorageDriver } from "./encrypted-storage.js";
 import { MemoryStorageDriver } from "./wallet-repository.js";
 
 describe("encrypted private storage", () => {
+  it("coordinates key creation across independent wrappers even without an injected runner", async () => {
+    const raw = new MemoryStorageDriver();
+    const first = new EncryptedStorageDriver(raw, "shared-profile");
+    const second = new EncryptedStorageDriver(raw, "shared-profile");
+    await Promise.all([first.set("one", { value: "offline-one" }), second.set("two", { value: "offline-two" })]);
+    const restored = new EncryptedStorageDriver(raw, "shared-profile");
+    expect(await restored.get("one")).toEqual({ value: "offline-one" });
+    expect(await restored.get("two")).toEqual({ value: "offline-two" });
+  });
+
   it("coalesces key loading, keeps it non-extractable and isolates namespaces", async () => {
     const raw = new MemoryStorageDriver();
     const read = vi.spyOn(raw, "get");
@@ -28,10 +38,11 @@ describe("encrypted private storage", () => {
     vi.spyOn(raw, "get").mockRejectedValueOnce(new Error("temporary storage failure"));
     await expect(encrypted.set("one", { n: 1 })).rejects.toThrow(/temporary/);
     await encrypted.set("one", { n: 2 });
+    const write = vi.spyOn(raw, "set");
     invalidation.abort(new Error("profile reset"));
-    await expect(encrypted.get("one")).rejects.toThrow(/decrypt/);
+    await expect(encrypted.get("one")).rejects.toThrow(/profile reset/);
     await expect(encrypted.set("two", { n: 3 })).rejects.toThrow(/profile reset/);
-    expect(await raw.get("profile-a.data.two")).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("round-trips structured data without storing plaintext recovery material", async () => {

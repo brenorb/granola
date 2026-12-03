@@ -8,6 +8,62 @@ import {
 } from "./wallet-repository.js";
 
 describe("wallet repository", () => {
+  it("holds storage maintenance ownership through checking and deleting", async () => {
+    const driver = new MemoryStorageDriver();
+    await driver.set("wallet", "offline-wallet-marker");
+    let release!: () => void;
+    let checked!: () => void;
+    const started = new Promise<void>(resolve => { checked = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const clearing = driver.deleteManyIf(["wallet"], async snapshot => {
+      expect(snapshot).toEqual([["wallet", "offline-wallet-marker"]]);
+      checked();
+      await gate;
+    });
+    await started;
+    let wrote = false;
+    const writing = driver.set("new-journal", "offline-journal-marker").then(() => { wrote = true; });
+    await Promise.resolve();
+    expect(wrote).toBe(false);
+    release();
+    await clearing;
+    await writing;
+    expect(await driver.entries()).toEqual([["new-journal", "offline-journal-marker"]]);
+  });
+
+  it("leaves the profile intact after a rejected maintenance check and invalidates queued work after reset", async () => {
+    const driver = new MemoryStorageDriver();
+    await driver.set("wallet", "offline-wallet-marker");
+    await expect(driver.resetDatabase(async () => { throw new Error("unresolved recovery"); }))
+      .rejects.toThrow("unresolved recovery");
+    expect(await driver.get("wallet")).toBe("offline-wallet-marker");
+    expect(driver.invalidationSignal.aborted).toBe(false);
+    const resetting = driver.resetDatabase(async () => {});
+    const staleWrite = driver.set("stale", "offline-stale-marker");
+    await resetting;
+    await expect(staleWrite).rejects.toThrow("reload this profile");
+  });
+
+  it("reads all IndexedDB keys and values in one committed snapshot", async () => {
+    const getAllKeys = vi.fn(() => ({ result: ["one", "two"] }));
+    const getAll = vi.fn(() => ({ result: ["first", "second"] }));
+    const transaction = { objectStore: () => ({ getAllKeys, getAll }), oncomplete: () => {} };
+    const database = { transaction: vi.fn(() => transaction) };
+    const request = { result: database, onsuccess: () => {} };
+    vi.stubGlobal("indexedDB", { open: () => { queueMicrotask(() => request.onsuccess()); return request; } });
+    try {
+      const driver = new IndexedDbStorageDriver("snapshot-profile");
+      let finished = false;
+      const snapshot = driver.entries().then(entries => { finished = true; return entries; });
+      await vi.waitFor(() => expect(getAll).toHaveBeenCalledOnce());
+      expect(database.transaction).toHaveBeenCalledExactlyOnceWith("private-wallet", "readonly", undefined);
+      expect(getAllKeys).toHaveBeenCalledOnce();
+      expect(finished).toBe(false);
+      transaction.oncomplete();
+      await expect(snapshot).resolves.toEqual([["one", "first"], ["two", "second"]]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it.each([false, true])("encrypts fresh proofs and cleans migrated plaintext (legacy=%s)", async legacy => {
     const driver = new MemoryStorageDriver();
     const repository = new WalletRepository(driver);

@@ -15,10 +15,15 @@ export interface StorageDriver {
   delete(key: string): Promise<void>;
 }
 
-type StorageEntry = readonly [key: string, value: unknown];
+export type StorageEntry = readonly [key: string, value: unknown];
+export type StorageCheck = (entries: readonly StorageEntry[]) => Promise<void>;
 
 export interface AtomicStorageDriver extends StorageDriver {
   setMany(entries: readonly StorageEntry[]): Promise<void>;
+  entries(): Promise<StorageEntry[]>;
+  deleteManyIf(keys: readonly string[], check: StorageCheck): Promise<void>;
+  setManyIf(entries: readonly StorageEntry[], check: StorageCheck): Promise<void>;
+  resetDatabase(check?: StorageCheck): Promise<void>;
 }
 
 
@@ -80,22 +85,62 @@ export class WalletRepository {
 
 export class MemoryStorageDriver implements AtomicStorageDriver {
   private readonly values = new Map<string, unknown>();
+  private readonly invalidation = new AbortController();
+  readonly invalidationSignal = this.invalidation.signal;
+
+  private live(): void { this.invalidationSignal.throwIfAborted(); }
+
+  private access<T>(action: () => Promise<T>): Promise<T> {
+    return withStorageLock(this, "lifecycle", async () => { this.live(); return action(); }, "shared");
+  }
 
   async get(key: string): Promise<unknown> {
-    const value = this.values.get(key);
-    return value === undefined ? undefined : structuredClone(value);
+    return this.access(async () => {
+      const value = this.values.get(key);
+      return value === undefined ? undefined : structuredClone(value);
+    });
   }
 
   async set(key: string, value: unknown): Promise<void> {
-    this.values.set(key, structuredClone(value));
+    await this.access(async () => { this.values.set(key, structuredClone(value)); });
   }
 
   async setMany(entries: readonly StorageEntry[]): Promise<void> {
-    for (const [key, value] of structuredClone(entries)) this.values.set(key, value);
+    await this.access(async () => { for (const [key, value] of structuredClone(entries)) this.values.set(key, value); });
   }
 
   async delete(key: string): Promise<void> {
-    this.values.delete(key);
+    await this.access(async () => { this.values.delete(key); });
+  }
+
+  async entries(): Promise<StorageEntry[]> {
+    return this.access(async () => structuredClone([...this.values.entries()]));
+  }
+
+  async deleteManyIf(keys: readonly string[], check: StorageCheck): Promise<void> {
+    await withStorageLock(this, "lifecycle", async () => {
+      this.live();
+      await check(structuredClone([...this.values.entries()]));
+      for (const key of keys) this.values.delete(key);
+    });
+  }
+
+  async setManyIf(entries: readonly StorageEntry[], check: StorageCheck): Promise<void> {
+    await withStorageLock(this, "lifecycle", async () => {
+      this.live();
+      await check(structuredClone([...this.values.entries()]));
+      const cloned = structuredClone(entries);
+      for (const [key, value] of cloned) this.values.set(key, value);
+    });
+  }
+
+  async resetDatabase(check?: StorageCheck): Promise<void> {
+    await withStorageLock(this, "lifecycle", async () => {
+      this.live();
+      await check?.(structuredClone([...this.values.entries()]));
+      this.values.clear();
+      this.invalidation.abort(new Error("Wallet database was invalidated; reload this profile"));
+    });
   }
 }
 
@@ -149,7 +194,15 @@ export class IndexedDbStorageDriver implements AtomicStorageDriver {
     });
   }
 
-  private async transact<T>(
+  private transact<T>(
+    mode: IDBTransactionMode,
+    operation: (store: IDBObjectStore) => () => T,
+    options?: IDBTransactionOptions
+  ): Promise<T> {
+    return withStorageLock(this, "lifecycle", () => this.transactUnlocked(mode, operation, options), "shared");
+  }
+
+  private async transactUnlocked<T>(
     mode: IDBTransactionMode,
     operation: (store: IDBObjectStore) => () => T,
     options?: IDBTransactionOptions
@@ -160,7 +213,9 @@ export class IndexedDbStorageDriver implements AtomicStorageDriver {
       const transaction = database.transaction(this.storeName, mode, options);
       let result: () => T;
       // Resolve only after commit: an IDB request can succeed before its transaction aborts.
-      transaction.oncomplete = () => resolve(result());
+      transaction.oncomplete = () => {
+        try { resolve(result()); } catch (error) { reject(error); }
+      };
       transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB aborted"));
       try {
         result = operation(transaction.objectStore(this.storeName));
@@ -200,13 +255,51 @@ export class IndexedDbStorageDriver implements AtomicStorageDriver {
     await this.request("readwrite", (store) => store.delete(key));
   }
 
-  async resetDatabase(): Promise<void> {
-    this.invalidate();
-    await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.deleteDatabase(this.databaseName);
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error ?? new Error("IndexedDB delete failed"));
-      request.onblocked = () => reject(new Error("IndexedDB reset is blocked by another open profile tab"));
+  private entriesUnlocked(): Promise<StorageEntry[]> {
+    return this.transactUnlocked("readonly", store => {
+      const keys = store.getAllKeys();
+      const values = store.getAll();
+      return () => keys.result.map((key, index) => {
+        if (typeof key !== "string") throw new Error("Unknown profile storage key");
+        return [key, values.result[index]] as const;
+      });
+    });
+  }
+
+  async entries(): Promise<StorageEntry[]> {
+    return withStorageLock(this, "lifecycle", () => this.entriesUnlocked(), "shared");
+  }
+
+  async deleteManyIf(keys: readonly string[], check: StorageCheck): Promise<void> {
+    await withStorageLock(this, "lifecycle", async () => {
+      await check(await this.entriesUnlocked());
+      await this.transactUnlocked("readwrite", store => {
+        for (const key of keys) store.delete(key);
+        return () => undefined;
+      }, { durability: "strict" });
+    });
+  }
+
+  async setManyIf(entries: readonly StorageEntry[], check: StorageCheck): Promise<void> {
+    await withStorageLock(this, "lifecycle", async () => {
+      await check(await this.entriesUnlocked());
+      await this.transactUnlocked("readwrite", store => {
+        for (const [key, value] of entries) store.put(value, key);
+        return () => undefined;
+      }, { durability: "strict" });
+    });
+  }
+
+  async resetDatabase(check?: StorageCheck): Promise<void> {
+    await withStorageLock(this, "lifecycle", async () => {
+      if (check) await check(await this.entriesUnlocked());
+      this.invalidate();
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(this.databaseName);
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error ?? new Error("IndexedDB delete failed"));
+        request.onblocked = () => reject(new Error("IndexedDB reset is blocked by another open profile tab"));
+    });
     });
   }
 }

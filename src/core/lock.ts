@@ -1,7 +1,7 @@
 export interface LockPort {
   request(
     name: string,
-    options: { mode: "exclusive" },
+    options: { mode: "exclusive" | "shared" },
     callback: () => Promise<unknown>
   ): Promise<unknown>;
 }
@@ -18,10 +18,11 @@ export function hasNativeWebLocks(): boolean {
 export async function withSharedLock<T>(
   name: string,
   action: () => Promise<T>,
-  locks: LockPort | undefined = hasNativeWebLocks() ? navigator.locks : undefined
+  locks: LockPort | undefined = hasNativeWebLocks() ? navigator.locks : undefined,
+  mode: "exclusive" | "shared" = "exclusive"
 ): Promise<T> {
   if (locks !== undefined) {
-    return await locks.request(name, { mode: "exclusive" }, action) as T;
+    return await locks.request(name, { mode }, action) as T;
   }
 
   if (typeof window !== "undefined") {
