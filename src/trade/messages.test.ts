@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { finalizeEvent, getPublicKey, nip44 } from "nostr-tools";
+import { assertTradeMessageCapacity, MAX_ENCODED_TRADE_BYTES } from "./message-capacity.js";
 
 import {
   createTradeRumor,
@@ -87,6 +88,25 @@ function expected(message: GranolaTradeMessage, extra: Partial<Parameters<typeof
 }
 
 describe("strict Granola NIP-17 messages", () => {
+  it("rejects an oversized outgoing envelope before encryption or publication", async () => {
+    const message = await proposal({ body: { cashu_token: `cashuB${"A".repeat(18_000)}` } });
+    expect(() => assertTradeMessageCapacity(message)).toThrow("transport capacity");
+    const rumor = await createTradeRumor(message, takerKey);
+    expect(() => wrapTradeRumor(rumor, takerKey, wrapOptions(wrapperKeyA, 10))).toThrow("transport capacity");
+  });
+
+  it.each([100, 5000, 8000, 12000])("fits the receiver after a conservative %s-byte preview", async bytes => {
+    const message = await proposal({ body: { marker: "A".repeat(bytes) } });
+    assertTradeMessageCapacity(message);
+    const rumor = await createTradeRumor(message, takerKey);
+    const { wrapper } = wrapTradeRumor(rumor, takerKey, wrapOptions(wrapperKeyA, 10));
+    expect(new TextEncoder().encode(wrapper.content).length).toBeLessThanOrEqual(MAX_ENCODED_TRADE_BYTES);
+    await expect(unwrapInitialReserveProposal(wrapper, makerKey, { now,
+      expectedOrderAddress: message.order_address, expectedOrderProjectionId: message.order_projection_id,
+      expectedOrderRevision: message.order_revision, expectedTermsHash: message.terms_hash
+    })).resolves.toHaveProperty("message");
+  });
+
   it("binds the integer BTC price to the truncated quote amount", async () => {
     await expect(termsHash({ ...terms, base_unit: "msat" })).rejects.toThrow("SAT/USD trades only");
     await expect(termsHash({ ...terms, quote_unit: "sat" })).rejects.toThrow("SAT/USD trades only");

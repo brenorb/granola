@@ -1,4 +1,4 @@
-import { createHTLCHash } from "@cashu/cashu-ts";
+import { createHTLCHash, OutputData, P2PKBuilder } from "@cashu/cashu-ts";
 import {
   finalizeEvent,
   getPublicKey,
@@ -375,7 +375,12 @@ class MemoryCashuMint {
         amount: expected.amount,
         fees: "0",
         keysetId: expected.leg === "base" ? BASE_KEYSET : QUOTE_KEYSET,
-        inputs: []
+        inputs: [],
+        ...(kind === "outgoing-lock" ? { sendOutputs: [OutputData.serialize(OutputData.createSingleP2PKData(
+          new P2PKBuilder().addHashlock(expected.hash).addLockPubkey(expected.receiverPubkey)
+            .lockUntil(expected.locktime).addRefundPubkey(expected.refundPubkey).toOptions(),
+          expected.amount, expected.leg === "base" ? BASE_KEYSET : QUOTE_KEYSET
+        ))] } : {})
       },
       spentSecrets: [spentSecret],
       expected: structuredClone(expected),

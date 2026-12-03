@@ -106,3 +106,11 @@ Required negative coverage includes tampering at every envelope layer, wrong
 recipient/author, replay, transcript forks, stale/expired routes, oversized
 ciphertext, lost ACKs, wrong order/terms/keyset, and interrupted recovery.
 Public events and diagnostics never contain locked tokens or private payloads.
+
+Outgoing wrappers share the receiver's 32 KiB encoded-content ceiling. Before
+reserving inputs or submitting a lock, Granola encodes the exact prepared output
+secrets with fixed-width signature/DLEQ placeholders, limits the projected token
+to 12 KiB, and budgets the complete lock/accept message through both NIP-44
+padding and base64 layers. Wrapping checks the ceiling again. Restore of an
+already accepted operation remains available even if a legacy output exceeds
+the current sending budget.

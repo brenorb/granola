@@ -1,5 +1,7 @@
 import {
   Amount,
+  OutputData,
+  getEncodedToken,
   CheckStateEnum,
   type Wallet,
   deserializeProofs,
@@ -19,6 +21,7 @@ import { normalizeMintUrl, type StoredProof, type WalletPocket } from "../core/w
 import { CashuClient, type TokenSummary } from "./client.js";
 import { loadMintWallet } from "./mint-wallet.js";
 import { waitForProofsSpent } from "./proof-subscription.js";
+import { assertLockTokenCapacity } from "../trade/message-capacity.js";
 import {
   assertUnspentProofs,
   completeHtlcClaim,
@@ -71,6 +74,22 @@ export interface RedactedLockSummary extends HtlcValidationSummary {
   mintUrl: string;
   unit: string;
   commitment: string;
+}
+
+/** Fixed-width synthetic signatures bound the encoded size of these exact outputs. */
+export function projectedLockToken(artifact: PreparedTradeOperation): string {
+  const outputs = artifact.preview.sendOutputs;
+  assertTrade(artifact.kind === "outgoing-lock" && !!outputs?.length, "prepared-lock-outputs");
+  const proofs = outputs!.map(stored => {
+    const output = OutputData.deserialize(stored);
+    return { amount: Amount.from(stored.blindedMessage.amount), id: stored.blindedMessage.id,
+      secret: new TextDecoder().decode(output.secret),
+      C: "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      dleq: { e: "ff".repeat(32), s: "ff".repeat(32), r: "ff".repeat(32) } };
+  });
+  const token = getEncodedToken({ mint: artifact.mintUrl, unit: artifact.unit, proofs });
+  assertLockTokenCapacity(token);
+  return token;
 }
 
 export interface CompletedLock {
@@ -348,6 +367,7 @@ export class CashuTradeClient {
       operationCommitment: ""
     } satisfies PreparedTradeOperation;
     artifact.operationCommitment = await operationCommitment(this.dependencies, artifact);
+    projectedLockToken(artifact);
     return artifact;
   }
 
@@ -360,6 +380,7 @@ export class CashuTradeClient {
     this.assertOutgoingOutputs(wallet, preview, expected);
     const recovered = await this.dependencies.recover(wallet, preview);
     if (!recovered) {
+      projectedLockToken(artifact);
       assertUnspentProofs(preview.inputs, await wallet.checkProofsStates(preview.inputs));
       this.assertSubmissionTime(artifact);
     }

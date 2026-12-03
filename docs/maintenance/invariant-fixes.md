@@ -32,7 +32,7 @@ evidence; a passing suite alone does not close an item.
 | I24 | Fixed | Initial publication, retry and cancellation use shared feedback requiring non-staged status plus a positive relay ACK before saying published. Zero-ACK/staged regressions show a local-save/pending message. |
 | I25 | Open | State-aware profile deletion and recoverable backups. Pending imports already block wallet clearing. |
 | I26 | Fixed | Admission reads wallet/reservations under the shared operation lock and excludes all allocated secrets. Spendability requires fresh, exact NUT-07 UNSPENT evidence; new outgoing submissions recheck their selected inputs after restore. Regressions cover both admission roles, spent/pending/missing/mismatched states and an intervening external spend. |
-| I27 | Open | Outgoing/receiving envelope capacity agreement before exposure. |
+| I27 | Fixed | Exact prepared output secrets plus fixed-width signature/DLEQ placeholders bound the future Cashu token before mint submission. Effects budget the complete lock/accept message before reservation; NIP-44 double-padding/base64 calculation and wrapping enforce the receiver's 32 KiB cap. Oversized maker/taker output regressions prove zero reservation/submission; permitted previews round-trip through the receiver. |
 | I28 | Fixed | Whole mint HTTP and NIP-11 deadlines include body reads; relay acquisition, AUTH and publications are bounded. Tests cover ignored abort, stalled bodies, caller cancellation and late socket cleanup. Ambiguous acceptance retains exact journals. |
 
 Mint honesty, endpoint integrity, RNG integrity, storage survival, relay disclosure,

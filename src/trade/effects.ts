@@ -76,6 +76,8 @@ import {
 import { verifyEvent } from "nostr-tools/pure";
 import { parseProjectionEvent } from "../order/events.js";
 import { canonicalJson } from "../core/canonical-json.js";
+import { projectedLockToken } from "../cashu/trade-client.js";
+import { assertTradeMessageCapacity } from "./message-capacity.js";
 
 type WithWalletLock = <T>(action: () => Promise<T>) => Promise<T>;
 
@@ -1710,6 +1712,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
           expected.unit
         );
         artifact = await this.cashu.prepareOutgoingLock({ pocket, expected, now });
+        this.assertLockTransportCapacity(session, artifact, slot, now);
       } else {
         const token = session.privateState.legs[leg].token;
         if (!token) throw new Error("Cashu spend preparation lacks its locked token");
@@ -1762,6 +1765,32 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       }
       return next;
     });
+  }
+
+  private assertLockTransportCapacity(session: TradeSession, artifact: PreparedTradeOperation, slot: ProtocolSlot, now: number): void {
+    const projected = structuredClone(session);
+    const leg = slotLeg(session, slot);
+    projected.privateState.legs[leg].token = projectedLockToken(artifact);
+    projected.privateState.legs[leg].expected = artifact.expected;
+    projected.evidence.legs[leg].tokenCommitment = "0".repeat(64);
+    projected.evidence.legs[leg].validationCommitment = "0".repeat(64);
+    projected.evidence.legs[leg].keysetId = artifact.preview.keysetId;
+    const type = slot === "base" && session.role === "maker" ? "reserve_accept" : `${slot}_lock` as const;
+    const message: GranolaTradeMessage = {
+      schema: "granola/dm/v1", deployment: "cashu-testnet-v1", type,
+      message_id: "00000000-0000-4000-8000-000000000000", session_id: session.sessionId,
+      reservation_id: session.reservationId, order_address: session.orderAddress,
+      order_projection_id: session.reserveProjectionId ?? session.offeredProjectionId,
+      order_revision: session.reserveProjectionRevision ?? session.offeredProjectionRevision,
+      maker_order_pubkey: session.evidence.makerPubkey, author_pubkey: localNostrPubkey(session),
+      recipient_pubkey: this.outgoingRecipient(session, type),
+      sequence: (BigInt(session.privateState.transcript.nextSequence) + 10n).toString(),
+      previous_message_id: "00000000-0000-4000-8000-000000000000", previous_transcript_hash: "0".repeat(64),
+      sent_at: now, expires_at: session.plan.reservationExpiresAt, terms_hash: "0".repeat(64),
+      ...(type === "reserve_accept" ? { terms: granolaTerms(session) } : {}),
+      body: this.outgoingBody(projected, type, now)
+    };
+    assertTradeMessageCapacity(message);
   }
 
   private async reserveCashuInputs(

@@ -9,6 +9,7 @@ import {
 
 import { canonicalJson } from "../core/canonical-json.js";
 import { assertSupportedTradeUnits } from "../core/market.js";
+import { assertRumorCapacity, MAX_ENCODED_TRADE_BYTES } from "./message-capacity.js";
 
 export type JsonValue =
   | null
@@ -455,6 +456,7 @@ export function wrapTradeRumor(
   authorSecretKey: Uint8Array,
   options: WrapTradeRumorOptions
 ): WrappedTradeRumor {
+  assertRumorCapacity(rumor);
   if (getEventHash(rumor) !== rumor.id) throw new Error("Rumor ID is invalid");
   if (rumor.pubkey !== getPublicKey(authorSecretKey)) throw new Error("Rumor author does not match seal key");
   const recipientTag = rumor.tags[0];
@@ -489,6 +491,7 @@ export function wrapTradeRumor(
       options.wrapperNonce
     )
   }, ephemeral);
+  if (utf8.encode(wrapper.content).length > MAX_ENCODED_TRADE_BYTES) throw new Error("Trade message exceeds transport capacity");
   return { rumor, seal, wrapper };
 }
 
@@ -522,7 +525,7 @@ async function unwrapTradeMessageInternal(
   }
   const recipient = getPublicKey(recipientSecretKey);
   const outer = parseSignedEvent(outerValue, "Outer event");
-  if (utf8.encode(outer.content).length > 32 * 1024) {
+  if (utf8.encode(outer.content).length > MAX_ENCODED_TRADE_BYTES) {
     throw new Error("Outer encoded payload exceeds the 32 KiB Granola limit");
   }
   if (outer.kind !== 1059 || !verifyFresh(outer)) throw new Error("Outer event signature or kind is invalid");

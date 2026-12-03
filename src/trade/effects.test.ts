@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { OutputData } from "@cashu/cashu-ts";
 import { finalizeEvent, getPublicKey, verifyEvent } from "nostr-tools/pure";
 
 import type { OrderApi } from "../api/order-api.js";
@@ -41,6 +42,7 @@ const DISCOVERY_RELAYS = [
 ];
 const INBOX_RELAYS = ["wss://inbox.example"];
 const ORDER_SIGNING_KEY = new Uint8Array(32).fill(12);
+const capacityOutput = OutputData.serialize(OutputData.createSingleRandomData(20, "00deadbeefcafeee"));
 
 function clone<T>(value: T): T {
   return structuredClone(value);
@@ -116,7 +118,7 @@ function preparedOperation(): PreparedTradeOperation {
       keysetId: "base-keyset",
       inputs: [],
       keepOutputs: [],
-      sendOutputs: []
+      sendOutputs: [clone(capacityOutput)]
     },
     spentSecrets: ["proof-unreserved"],
     expected: {
@@ -905,6 +907,37 @@ describe("GranolaCoordinatorEffects", () => {
 
     expect(staged.pendingOrderPublication?.stagedAt).toBe(NOW + 1);
     expect(staged.updatedAt).toBe(NOW + 1);
+  });
+
+  it.each(["base", "quote"] as const)("rejects an oversized %s lock before reserving or spending proofs", async slot => {
+    const { effects, cashu, wallet, reservations } = harness();
+    const current = baseSession();
+    if (slot === "quote") current.role = "taker";
+    const funded = walletState();
+    if (slot === "quote") { funded.pockets[0]!.mintUrl = current.terms.quoteMint; funded.pockets[0]!.unit = current.terms.quoteUnit; }
+    wallet.load.mockResolvedValue(funded);
+    reservations.load.mockResolvedValue({ version: 1, revision: 0, reservations: [] });
+    const artifact = preparedOperation();
+    artifact.preview.sendOutputs = Array.from({ length: 100 }, () => clone(capacityOutput));
+    cashu.prepareOutgoingLock.mockResolvedValue(artifact);
+    await expect(effects.performExternal(externalInput({ kind: slot === "base" ? "prepare_base_lock" : "prepare_quote_lock" }, current)))
+      .rejects.toThrow("transport capacity");
+    expect(reservations.reserve).not.toHaveBeenCalled();
+    expect(cashu.completeOutgoingLock).not.toHaveBeenCalled();
+    expect(wallet.save).not.toHaveBeenCalled();
+    expect(current.privateState.cashuOperation).toBeNull();
+  });
+
+  it("includes response metadata in the pre-lock envelope budget", async () => {
+    const { effects, cashu, wallet, reservations } = harness();
+    const current = baseSession();
+    current.privateState.inbox.inboxRelays = [`wss://inbox.example/${"A".repeat(18_000)}`];
+    wallet.load.mockResolvedValue(walletState());
+    reservations.load.mockResolvedValue({ version: 1, revision: 0, reservations: [] });
+    cashu.prepareOutgoingLock.mockResolvedValue(preparedOperation());
+    await expect(effects.performExternal(externalInput({ kind: "prepare_base_lock" }, current))).rejects.toThrow("transport capacity");
+    expect(reservations.reserve).not.toHaveBeenCalled();
+    expect(cashu.completeOutgoingLock).not.toHaveBeenCalled();
   });
 
   it("prepares from an unreserved wallet snapshot under the wallet lock without mutating storage", async () => {

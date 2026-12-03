@@ -22,7 +22,7 @@ import {
 } from "./trade-client.js";
 
 const mintUrl = "https://mint-trade.invalid";
-const keysetId = "synthetic-keyset";
+const keysetId = "00deadbeefcafeee";
 const receiverPubkey =
   "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
 const refundPubkey =
