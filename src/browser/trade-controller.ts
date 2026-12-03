@@ -280,10 +280,17 @@ export class BrowserTradeController {
       const observedSignal = this.settlementSignals.get(sessionId) ?? 0;
       await this.waitForLiveInboxEvent(sessionId, observedSignal);
       try {
+        const previousRevision = current.revision;
         current = await this.api.advanceTrade(sessionId);
         this.startSessionSubscriptionInBackground(sessionId, reportError);
         this.onChange(current);
         record(current);
+        if (current.revision === previousRevision) {
+          // A refund deadline can be minutes away. Idle checkpoints consume no
+          // action budget, and the watchdog wakes us even without a peer event.
+          await this.waitForSettlementSignal(sessionId, observedSignal);
+          continue;
+        }
         actions += 1;
         idlePolls = 0;
       } catch (error) {

@@ -1,5 +1,16 @@
 # Prioritize atomic settlement (2026-09-06)
 
+## Refund waiting
+
+After entering recovery, a session waiting for its refund deadline is idle.
+Advancing it before eligibility leaves its revision unchanged. The browser
+waits for a settlement signal or the five-second watchdog before retrying;
+idle polls do not consume its 200-action progress allowance. Once eligible,
+refund preparation still requires a fresh post-expiry UNSPENT observation.
+Reservation expiry does not restart an already-running recovery transition.
+
+Regression tests cover both refund legs and more than 200 idle browser polls.
+
 ## Durable public outbox
 
 The existing per-order outbox stores the latest complete signed projection. Financial

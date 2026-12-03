@@ -296,6 +296,19 @@ function setWalletAppliedRefund(
 }
 
 describe("atomic swap coordinator action planning", () => {
+  it.each(["maker", "taker"] as const)("yields while %s waits for refund eligibility", role => {
+    const current = session(role, "refunding");
+    const leg = role === "maker" ? "base" : "quote";
+    current.phase = role === "maker" ? "waiting_base_refund" : "waiting_quote_refund";
+    markLockReady(current, leg);
+    const eligible = (role === "maker" ? current.plan.longLocktime : current.plan.shortLocktime) +
+      current.plan.refundGuardSeconds;
+    expect(nextCoordinatorAction(current, eligible - 1)).toEqual({ kind: "none" });
+    expect(nextCoordinatorAction(current, eligible + 1).kind).toBe(`observe_${leg}`);
+    markPostExpiryUnspent(current, leg, eligible + 1);
+    expect(nextCoordinatorAction(current, eligible + 1).kind).toBe(`prepare_${leg}_refund`);
+  });
+
   it("retries durable effects before planning any new protocol action", () => {
     const current = session("maker", "awaiting_base_lock");
     current.pendingOrderPublication = {

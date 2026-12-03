@@ -355,7 +355,7 @@ export function nextCoordinatorAction(
   if (recovery) return recovery;
 
   const phase = session.privateState.transcript.choreography.phase;
-  if (now >= session.plan.reservationExpiresAt) {
+  if (phase !== "refunding" && now >= session.plan.reservationExpiresAt) {
     return { kind: "enter_recovery" };
   }
   if (publication?.status === "committed" && !usesDirectRouting(session)) {
@@ -483,7 +483,7 @@ export function nextCoordinatorAction(
         : { kind: "verify_order_fill" };
     }
     case "refunding":
-      return { kind: "enter_recovery" };
+      return { kind: "none" };
     case "failed":
       return { kind: "none" };
   }

@@ -559,6 +559,22 @@ describe("BrowserTradeController", () => {
     );
   });
 
+  it("waits through more than 200 idle recovery polls without exhausting its action allowance", async () => {
+    const wait = vi.fn(async () => undefined);
+    const { controller, api } = setup({ wait });
+    const waiting = { ...view(), phase: "waiting_quote_refund" as const };
+    api.getTrade.mockResolvedValue(waiting);
+    let polls = 0;
+    api.advanceTrade.mockImplementation(async () => ++polls <= 205
+      ? waiting
+      : { ...view(1), phase: "filled" });
+
+    await expect(controller.runUntilSettled(sessionId)).resolves.toMatchObject({ finalPhase: "filled" });
+    expect(api.advanceTrade).toHaveBeenCalledTimes(206);
+    expect(wait).toHaveBeenCalledTimes(205);
+    expect(wait).toHaveBeenCalledWith(5_000);
+  });
+
   it("keeps settling while a live inbox subscription is still connecting", async () => {
     let releaseSubscription!: () => void;
     const subscriptionGate = new Promise<void>((resolve) => {
