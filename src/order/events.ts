@@ -1,3 +1,4 @@
+import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import { normalizeInboxListRelays } from "../nostr/inbox.js";
 import {
   createOrderState,
@@ -70,7 +71,7 @@ function oneTag(event: NostrEvent, key: string): string {
 }
 
 function canonicalNonNegative(value: unknown, label: string): string {
-  if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value)) {
+  if (typeof value !== "string" || !CANONICAL_INTEGER_TEXT.test(value)) {
     throw new Error(`${label} must be a canonical non-negative integer string`);
   }
   return value;
@@ -139,7 +140,7 @@ function parseCanonicalState(value: unknown): OrderState {
       typeof reservation.id !== "string" ||
       !UUID_V4.test(reservation.id) ||
       typeof reservation.amount !== "string" ||
-      !/^[1-9]\d*$/.test(reservation.amount) ||
+      !POSITIVE_INTEGER_TEXT.test(reservation.amount) ||
       !Number.isSafeInteger(reservation.accepted_at) ||
       !Number.isSafeInteger(reservation.expires_at) ||
       typeof reservation.proposal_event_id !== "string" ||

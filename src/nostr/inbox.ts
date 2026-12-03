@@ -1,3 +1,4 @@
+import { CANONICAL_INTEGER_TEXT } from "../core/resource-limits.js";
 import { PublicOperationError, publicRelayFailure } from "../core/public-error.js";
 import { finalizeEvent, getPublicKey, verifyEvent } from "nostr-tools";
 
@@ -82,7 +83,7 @@ export function assertVerifiedInboxLiveProbe(
 
 const HEX_32 = /^[0-9a-f]{64}$/;
 const HEX_64 = /^[0-9a-f]{128}$/;
-const CANONICAL_INTEGER = /^(0|[1-9][0-9]*)$/;
+const CANONICAL_INTEGER = CANONICAL_INTEGER_TEXT;
 const SEVEN_DAYS = 7 * 24 * 60 * 60;
 
 function timestamp(value: number, label: string): number {

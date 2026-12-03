@@ -80,6 +80,12 @@ import { CashuClient } from "./client.js";
 import { OutputData, hashToCurve } from "@cashu/cashu-ts";
 
 describe("Cashu client adapter", () => {
+  it("rejects oversized funding amounts before passing proofs into the SDK or mint", async () => {
+    await expect(new CashuClient().inspectTradeSpendability({ mintUrl: "https://testnut.cashu.space", unit: "sat",
+      proofs: [{ amount: "9".repeat(33), id: "00ba2e3e5779e035", secret: "offline-budget-marker", C: "02" + "11".repeat(32) }] }))
+      .rejects.toThrow("proof amount is invalid");
+    expect(mocks.wallet.checkProofsStates).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.wallet.loadMint.mockResolvedValue(undefined);

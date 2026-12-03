@@ -1,3 +1,4 @@
+import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import { getPubKeyFromPrivKey, verifyHTLCHash } from "@cashu/cashu-ts";
 import { getEventHash, getPublicKey, verifyEvent } from "nostr-tools";
 
@@ -32,8 +33,8 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const ORDER_ADDRESS = new RegExp(
   `^30078:[0-9a-f]{64}:granola:order:v1:${UUID_V4.source.slice(1, -1)}$`
 );
-const CANONICAL_INTEGER = /^(0|[1-9]\d*)$/;
-const POSITIVE_INTEGER = /^[1-9]\d*$/;
+const CANONICAL_INTEGER = CANONICAL_INTEGER_TEXT;
+const POSITIVE_INTEGER = POSITIVE_INTEGER_TEXT;
 const KEYSET = /^[0-9a-f]{16,66}$/;
 const TRADE_PHASES = new Set([
   "negotiating", "reserved", "base_locked", "quote_locked", "quote_claimed",
@@ -1129,7 +1130,7 @@ function assertSession(value: unknown): asserts value is TradeSession {
     typeof session.offeredProjectionId !== "string" ||
     !HEX_32.test(session.offeredProjectionId) ||
     typeof session.offeredProjectionRevision !== "string" ||
-    !/^(0|[1-9]\d*)$/.test(session.offeredProjectionRevision)
+    !CANONICAL_INTEGER_TEXT.test(session.offeredProjectionRevision)
   ) throw new Error("Trade session metadata is invalid");
   optionalHex(session.reserveProjectionId, "Reserve projection ID");
   optionalHex(session.fillProjectionId, "Fill projection ID");
@@ -1137,12 +1138,12 @@ function assertSession(value: unknown): asserts value is TradeSession {
     !(
       session.reserveProjectionRevision === null ||
       (typeof session.reserveProjectionRevision === "string" &&
-        /^(0|[1-9]\d*)$/.test(session.reserveProjectionRevision))
+        CANONICAL_INTEGER_TEXT.test(session.reserveProjectionRevision))
     ) ||
     !(
       session.fillProjectionRevision === null ||
       (typeof session.fillProjectionRevision === "string" &&
-        /^(0|[1-9]\d*)$/.test(session.fillProjectionRevision))
+        CANONICAL_INTEGER_TEXT.test(session.fillProjectionRevision))
     )
   ) throw new Error("Trade projection revision is invalid");
   const createdAt = safeTime(session.createdAt, "Trade creation time");
@@ -1658,7 +1659,7 @@ function assertTakerStartIntent(
     typeof intent.expectedProjectionId !== "string" ||
     !HEX_32.test(intent.expectedProjectionId) ||
     typeof intent.expectedRevision !== "string" ||
-    !/^(0|[1-9]\d*)$/.test(intent.expectedRevision) ||
+    !CANONICAL_INTEGER_TEXT.test(intent.expectedRevision) ||
     typeof intent.fillBaseAmount !== "string" ||
     !POSITIVE_INTEGER.test(intent.fillBaseAmount) ||
     (withSessionId && (

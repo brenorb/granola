@@ -1,3 +1,4 @@
+import { POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import type { WalletView } from "../core/wallet.js";
 import { formatUnitAmount } from "../ui/format.js";
 import {
@@ -41,7 +42,7 @@ export function assertOrderFunding(
   priceCentsPerBtc: string,
   market: ExactMarket
 ): void {
-  if (!/^[1-9]\d*$/.test(amount)) return;
+  if (!POSITIVE_INTEGER_TEXT.test(amount)) return;
   const asset = offeredAsset(market, side);
   const baseAmount = BigInt(amount);
   const requested = side === "sell"

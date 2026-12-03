@@ -1,3 +1,4 @@
+import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import { verifyEvent } from "nostr-tools/pure";
 import { parseProjectionEvent, type NostrEvent } from "../order/events.js";
 import { normalizeInboxListRelays } from "../nostr/inbox.js";
@@ -187,7 +188,7 @@ export type AtomicSwapMessage<T extends AtomicSwapMessageType = AtomicSwapMessag
 const HEX_32 = /^[0-9a-f]{64}$/;
 const COMPRESSED_PUBKEY = /^(02|03)[0-9a-f]{64}$/;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const POSITIVE_INTEGER = /^[1-9][0-9]*$/;
+const POSITIVE_INTEGER = POSITIVE_INTEGER_TEXT;
 const UNIT = /^[a-z][a-z0-9_-]{0,15}$/;
 const KEYSET = /^[0-9a-f]{16,66}$/;
 const TOKEN_PREFIX = /^cashu[AB][A-Za-z0-9_-]+$/;
@@ -239,7 +240,7 @@ function amount(value: unknown, label: string): string {
 }
 
 function revision(value: unknown, label: string): string {
-  return requiredString(value, label, /^(0|[1-9][0-9]*)$/);
+  return requiredString(value, label, CANONICAL_INTEGER_TEXT);
 }
 
 function timestamp(value: unknown, label: string): number {

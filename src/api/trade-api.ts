@@ -1,3 +1,4 @@
+import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import { protectPublicMethods } from "../core/public-error.js";
 import { verifyEvent } from "nostr-tools/pure";
 import { assertSupportedTradeUnits } from "../core/market.js";
@@ -155,7 +156,7 @@ function sessionLeg(
 }
 
 function proofAmount(value: string): bigint {
-  if (!/^[1-9]\d*$/.test(value)) {
+  if (!POSITIVE_INTEGER_TEXT.test(value)) {
     throw new Error("Wallet contains a malformed proof amount");
   }
   return BigInt(value);
@@ -188,10 +189,10 @@ function assertFunding(
   label: "base" | "quote"
 ): void {
   if (
-    !/^[1-9]\d*$/.test(targetAmount) ||
-    !/^[1-9]\d*$/.test(spendability.faceAmount) ||
-    !/^(0|[1-9]\d*)$/.test(spendability.spendableAmount) ||
-    !/^(0|[1-9]\d*)$/.test(spendability.inputFee) ||
+    !POSITIVE_INTEGER_TEXT.test(targetAmount) ||
+    !POSITIVE_INTEGER_TEXT.test(spendability.faceAmount) ||
+    !CANONICAL_INTEGER_TEXT.test(spendability.spendableAmount) ||
+    !CANONICAL_INTEGER_TEXT.test(spendability.inputFee) ||
     spendability.mintUrl !== pocket.mintUrl ||
     spendability.unit !== pocket.unit ||
     spendability.proofCount !== pocket.proofs.length
@@ -461,7 +462,7 @@ export class TradeApi {
     if (
       !address ||
       !HEX_32.test(expectedProjectionId) ||
-      !/^(0|[1-9]\d*)$/.test(expectedRevision)
+      !CANONICAL_INTEGER_TEXT.test(expectedRevision)
     ) {
       throw new Error("Trade order projection binding is invalid");
     }

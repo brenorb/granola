@@ -19,6 +19,10 @@ export const RESOURCE_LIMITS = Object.freeze({
   sessionBytes: 512 * 1024
 });
 
+/** Financial integers and protocol counters only; private scalars/hashes have separate schemas. */
+export const POSITIVE_INTEGER_TEXT = new RegExp(`^[1-9][0-9]{0,${RESOURCE_LIMITS.integerDigits - 1}}$`);
+export const CANONICAL_INTEGER_TEXT = new RegExp(`^(0|[1-9][0-9]{0,${RESOURCE_LIMITS.integerDigits - 1}})$`);
+
 export class ResourceLimitError extends Error {
   constructor() { super("Resource limit reached; retry after reducing the workload"); this.name = "ResourceLimitError"; }
 }

@@ -1,3 +1,4 @@
+import { POSITIVE_INTEGER_TEXT } from "./resource-limits.js";
 import { canonicalJson } from "./canonical-json.js";
 
 export interface StoredProof {
@@ -59,7 +60,7 @@ export function normalizeMintUrl(mintUrl: string): string {
 }
 
 function asPositiveAmount(amount: string): bigint {
-  if (!/^[1-9]\d*$/.test(amount)) {
+  if (!POSITIVE_INTEGER_TEXT.test(amount)) {
     throw new Error("Proof amount must be a canonical positive integer string");
   }
   return BigInt(amount);
@@ -111,7 +112,7 @@ export function assertWalletState(value: unknown): asserts value is WalletState 
       if (
         !proof ||
         typeof proof.amount !== "string" ||
-        !/^[1-9]\d*$/.test(proof.amount) ||
+        !POSITIVE_INTEGER_TEXT.test(proof.amount) ||
         typeof proof.id !== "string" ||
         typeof proof.secret !== "string" ||
         typeof proof.C !== "string" || !proof.id || !proof.secret || !proof.C || secrets.has(proof.secret)

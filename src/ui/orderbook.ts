@@ -1,3 +1,4 @@
+import { POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import type {
   ExactMarket,
   OrderBook,
@@ -104,7 +105,7 @@ function orderInfo(
 
 function validateTakeAmount(amount: HTMLInputElement, order: OrderRecord): void {
   amount.setCustomValidity("");
-  if (!/^[1-9]\d*$/.test(amount.value)) {
+  if (!POSITIVE_INTEGER_TEXT.test(amount.value)) {
     amount.setCustomValidity("Enter a positive whole-number amount.");
     return;
   }

@@ -1,3 +1,4 @@
+import { POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS } from "../core/resource-limits.js";
 import { quoteAmountForSettlement } from "./model.js";
 
 export interface SettlementQuoteGuidance {
@@ -7,7 +8,8 @@ export interface SettlementQuoteGuidance {
 }
 
 export function fiatPerBtcPrice(value: string): string {
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value)) {
+  const pattern = new RegExp(`^(?:0|[1-9][0-9]{0,${RESOURCE_LIMITS.integerDigits - 3}})(?:\\.[0-9]{1,2})?$`);
+  if (!pattern.test(value)) {
     throw new Error("Price must be a positive decimal with at most two places");
   }
   const [whole = "0", fraction = ""] = value.split(".");
@@ -26,9 +28,9 @@ export function settlementQuoteGuidance(
   baseAmount: string,
   priceCentsPerBtc: string
 ): SettlementQuoteGuidance | null {
-  if (!/^[1-9]\d*$/.test(baseAmount)) return null;
+  if (!POSITIVE_INTEGER_TEXT.test(baseAmount)) return null;
   const amount = BigInt(baseAmount);
-  if (!/^[1-9]\d*$/.test(priceCentsPerBtc)) return null;
+  if (!POSITIVE_INTEGER_TEXT.test(priceCentsPerBtc)) return null;
   const exactQuoteNumerator = amount * BigInt(priceCentsPerBtc);
   const exactQuoteDenominator = 100_000_000n;
   if (exactQuoteNumerator % exactQuoteDenominator === 0n) return null;

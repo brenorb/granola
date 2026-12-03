@@ -6,6 +6,12 @@ import {
 } from "./human-price.js";
 
 describe("human fiat/BTC price", () => {
+  it("bounds decimal prices before integer conversion and quote guidance", () => {
+    expect(fiatPerBtcPrice("9".repeat(30) + ".99")).toBe("9".repeat(32));
+    expect(() => fiatPerBtcPrice("9".repeat(31))).toThrow("Price must");
+    expect(settlementQuoteGuidance("9".repeat(33), "1")).toBeNull();
+    expect(settlementQuoteGuidance("1", "9".repeat(33))).toBeNull();
+  });
   it("converts decimal fiat per BTC into integer cents per BTC", () => {
     expect(fiatPerBtcPrice("50500.00")).toBe("5050000");
     expect(fiatPerBtcPrice("49500")).toBe("4950000");

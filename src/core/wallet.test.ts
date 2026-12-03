@@ -16,6 +16,11 @@ const proof = (amount: number, id: string, secret: string): StoredProof => ({
 });
 
 describe("wallet domain", () => {
+  it("rejects oversized proof amounts before storing or summing them", () => {
+    const input = { mintUrl: "https://mint.test", unit: "sat", proofs: [{ ...proof(1, "keyset", "offline-marker"), amount: "9".repeat(33) }] };
+    expect(() => addProofs(createEmptyWallet(), input)).toThrow("canonical positive integer");
+    expect(() => getWalletView({ version: 1, revision: 0, pockets: [input] })).toThrow("invalid or duplicate proof");
+  });
   it("rejects changed proof data and cross-pocket reuse rather than silently deduplicating", () => {
     const original = proof(8, "keyset", "same-secret");
     const pocket = { mintUrl: "https://mint.test", unit: "sat", proofs: [original] };

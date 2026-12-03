@@ -88,6 +88,13 @@ function expected(message: GranolaTradeMessage, extra: Partial<Parameters<typeof
 }
 
 describe("strict Granola NIP-17 messages", () => {
+  it("rejects oversized financial values and counters while preserving scalar/hash strings", async () => {
+    await expect(termsHash({ ...terms, base_amount: "9".repeat(33) })).rejects.toThrow("canonical positive integer");
+    for (const field of ["sequence", "order_revision"] as const) {
+      await expect(createTradeRumor(await proposal({ [field]: "9".repeat(33) }), takerKey)).rejects.toThrow("is invalid");
+    }
+    await expect(createTradeRumor(await proposal({ body: { scalar: "9".repeat(78) } }), takerKey)).resolves.toMatchObject({ kind: 14 });
+  });
   it("rejects an oversized outgoing envelope before encryption or publication", async () => {
     const message = await proposal({ body: { cashu_token: `cashuB${"A".repeat(18_000)}` } });
     expect(() => assertTradeMessageCapacity(message)).toThrow("transport capacity");

@@ -1,3 +1,4 @@
+import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
 import { normalizeMintUrl } from "../core/wallet.js";
 import { assertSupportedTradeUnits } from "../core/market.js";
 
@@ -155,7 +156,7 @@ function canonicalUnit(value: string): string {
 }
 
 function integer(value: string, label: string, allowZero = false): bigint {
-  const pattern = allowZero ? /^(0|[1-9]\d*)$/ : /^[1-9]\d*$/;
+  const pattern = allowZero ? CANONICAL_INTEGER_TEXT : POSITIVE_INTEGER_TEXT;
   if (!pattern.test(value)) throw new Error(`${label} must be a canonical integer string`);
   return BigInt(value);
 }
@@ -175,6 +176,7 @@ export function quoteAmountForSettlement(
   const base = integer(baseAmount, "Base amount");
   const price = BigInt(canonicalPriceCentsPerBtc(priceCentsPerBtc));
   const quote = (base * price) / 100_000_000n;
+  if (quote.toString().length > RESOURCE_LIMITS.integerDigits) throw new ResourceLimitError();
   if (quote === 0n) {
     throw new Error("Order amount and limit price must produce at least one quote unit");
   }
@@ -187,7 +189,7 @@ export function isSupportedOrderTimestamp(value: number): boolean {
 
 export function isAvailableOrderState(state: OrderState): boolean {
   if (state.reservation !== null || state.reserved_amount !== "0" ||
-    !/^[1-9]\d*$/.test(state.remaining_amount) || !/^[1-9]\d*$/.test(state.original_amount)) return false;
+    !POSITIVE_INTEGER_TEXT.test(state.remaining_amount) || !POSITIVE_INTEGER_TEXT.test(state.original_amount)) return false;
   return state.status === "open" ? state.remaining_amount === state.original_amount
     : state.status === "partially_filled" && state.execution === "partial" &&
       BigInt(state.remaining_amount) < BigInt(state.original_amount);
@@ -263,7 +265,7 @@ export function createOrderState(input: CreateOrderInput): OrderState {
 }
 
 function nextRevision(state: OrderState): string {
-  if (!/^(0|[1-9]\d*)$/.test(state.revision)) throw new Error("Order revision is invalid");
+  if (!CANONICAL_INTEGER_TEXT.test(state.revision)) throw new Error("Order revision is invalid");
   return (BigInt(state.revision) + 1n).toString();
 }
 

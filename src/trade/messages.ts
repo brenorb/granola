@@ -1,3 +1,4 @@
+import { CANONICAL_INTEGER_TEXT } from "../core/resource-limits.js";
 import {
   finalizeEvent,
   generateSecretKey,
@@ -195,7 +196,7 @@ export function assertVerifiedInitialReserveProposal(
 const HEX_32 = /^[0-9a-f]{64}$/;
 const UUID_V4_BODY = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const UUID_V4 = new RegExp(`^${UUID_V4_BODY}$`);
-const CANONICAL_INTEGER = /^(0|[1-9][0-9]*)$/;
+const CANONICAL_INTEGER = CANONICAL_INTEGER_TEXT;
 const utf8 = new TextEncoder();
 
 function record(value: unknown, label: string): Record<string, unknown> {

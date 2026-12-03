@@ -1,3 +1,4 @@
+import { CANONICAL_INTEGER_TEXT } from "../core/resource-limits.js";
 import {
   Amount,
   CheckStateEnum,
@@ -58,8 +59,8 @@ export function serializeSwapPreview(preview: SwapPreview): SerializedSwapPrevie
 
 export function deserializeSwapPreview(stored: SerializedSwapPreview): SwapPreview {
   assertInvariant(stored && typeof stored === "object", "prepared-swap");
-  assertInvariant(/^(0|[1-9]\d*)$/.test(stored.amount), "prepared-amount");
-  assertInvariant(/^(0|[1-9]\d*)$/.test(stored.fees), "prepared-fees");
+  assertInvariant(CANONICAL_INTEGER_TEXT.test(stored.amount), "prepared-amount");
+  assertInvariant(CANONICAL_INTEGER_TEXT.test(stored.fees), "prepared-fees");
   assertInvariant(typeof stored.keysetId === "string" && stored.keysetId.length > 0, "keyset-id");
   assertInvariant(Array.isArray(stored.inputs), "prepared-inputs");
   return {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes, boundedTextBytes } from "./resource-limits.js";
+import { RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes, boundedTextBytes,
+  CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "./resource-limits.js";
 
 describe("resource budgets", () => {
   it("counts UTF-8 bytes and JSON escaping before accepting text", () => {
@@ -23,5 +24,15 @@ describe("resource budgets", () => {
   it("permits exact protocol integers but bounds their decimal work", () => {
     expect(boundedJsonBytes({ amount: 9007199254740993n }, 100)).toBeLessThan(100);
     expect(() => boundedJsonBytes({ amount: 10n ** 32n }, 100)).toThrow(ResourceLimitError);
+  });
+  it("bounds financial/counter strings without truncation or losing integer precision", () => {
+    for (const pattern of [CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT]) {
+      expect(pattern.test("9".repeat(RESOURCE_LIMITS.integerDigits))).toBe(true);
+      expect(pattern.test("9".repeat(RESOURCE_LIMITS.integerDigits + 1))).toBe(false);
+      expect(pattern.test("9".repeat(100_000))).toBe(false);
+      for (const bad of ["01", "-1", "1.0", "1e3", "1\n"]) expect(pattern.test(bad)).toBe(false);
+    }
+    expect(CANONICAL_INTEGER_TEXT.test("0")).toBe(true);
+    expect(POSITIVE_INTEGER_TEXT.test("0")).toBe(false);
   });
 });

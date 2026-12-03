@@ -35,6 +35,13 @@ evidence; a passing suite alone does not close an item.
 | I27 | Fixed | Exact prepared output secrets plus fixed-width signature/DLEQ placeholders bound the future Cashu token before mint submission. Effects budget the complete lock/accept message before reservation; NIP-44 double-padding/base64 calculation and wrapping enforce the receiver's 32 KiB cap. Oversized maker/taker output regressions prove zero reservation/submission; permitted previews round-trip through the receiver. |
 | I28 | Fixed | Whole mint HTTP and NIP-11 deadlines include body reads; relay acquisition, AUTH and publications are bounded. Tests cover ignored abort, stalled bodies, caller cancellation and late socket cleanup. Ambiguous acceptance retains exact journals. |
 
+Financial integer strings and protocol counters are capped at 32 decimal digits
+before BigInt/SDK conversion; settlement arithmetic must produce a result within
+that cap. This applies consistently to order/wallet/trade admission, wire fields,
+durable validators and UI inputs. Private scalars and hashes retain their own
+formats. Boundary regressions retain exact values above JavaScript's safe integer
+range and reject oversized values without truncation or mint submission.
+
 Mint honesty, endpoint integrity, RNG integrity, storage survival, relay disclosure,
 and an online recovery actor remain explicit environmental assumptions. They are
 not unconditional client guarantees. Ambiguous submitted operations keep their

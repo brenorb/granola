@@ -1,3 +1,4 @@
+import { POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import {
   Amount,
   deserializeProofs,
@@ -245,6 +246,12 @@ export class CashuClient {
     if (!/^[a-z][a-z0-9_-]{0,15}$/.test(unit) || pocket.proofs.length === 0) {
       throw new Error("Trade funding pocket is invalid");
     }
+    const face = pocket.proofs.reduce((sum, proof) => {
+      if (!POSITIVE_INTEGER_TEXT.test(proof.amount)) {
+        throw new Error("Trade funding proof amount is invalid");
+      }
+      return sum + BigInt(proof.amount);
+    }, 0n);
     let proofs: Proof[];
     try {
       proofs = deserializeProofs(
@@ -253,12 +260,6 @@ export class CashuClient {
     } catch {
       throw new Error("Trade funding proofs are invalid");
     }
-    const face = pocket.proofs.reduce((sum, proof) => {
-      if (!/^[1-9]\d*$/.test(proof.amount)) {
-        throw new Error("Trade funding proof amount is invalid");
-      }
-      return sum + BigInt(proof.amount);
-    }, 0n);
     const wallet = await this.wallet(mintUrl, unit);
     assertUnspentProofs(proofs, await wallet.checkProofsStates(proofs));
     const spendable = BigInt(wallet.maxSpendableAfterFees(proofs).toString());

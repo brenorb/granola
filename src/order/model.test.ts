@@ -20,6 +20,12 @@ const askOne = "11111111-1111-4111-8111-111111111111";
 const bidOne = "22222222-2222-4222-8222-222222222222";
 
 describe("Granola order model", () => {
+  it("bounds settlement arithmetic and its result before mint amount conversion", () => {
+    expect(() => quoteAmountForSettlement("9".repeat(33), "100000000")).toThrow("canonical integer");
+    expect(() => quoteAmountForSettlement("1000", "9".repeat(33))).toThrow("canonical integer");
+    expect(() => quoteAmountForSettlement("9".repeat(32), "9".repeat(32))).toThrow("Resource limit");
+    expect(quoteAmountForSettlement("9007199254740993", "100000000")).toBe("9007199254740993");
+  });
   it.each(["msat", "btc"])("rejects %s base amounts before applying satoshi price arithmetic", baseUnit => {
     expect(() => createOrderState({
       orderId: askOne, createdAt: 1_700_000_000, side: "sell", baseUnit, quoteUnit: "usd",

@@ -1,3 +1,4 @@
+import { CANONICAL_INTEGER_TEXT } from "../core/resource-limits.js";
 import { normalizeInboxListRelays } from "../nostr/inbox.js";
 import type { NostrEvent } from "../order/events.js";
 import { verifyEvent } from "nostr-tools/pure";
@@ -119,7 +120,7 @@ function assertIntent(value: unknown): asserts value is OrderPublicationIntent {
         HEX_32.test(intent.expectedProjectionId))) ||
     !(intent.expectedRevision === null ||
       (typeof intent.expectedRevision === "string" &&
-        /^(0|[1-9]\d*)$/.test(intent.expectedRevision))) ||
+        CANONICAL_INTEGER_TEXT.test(intent.expectedRevision))) ||
     typeof intent.compatibility !== "string" ||
     intent.compatibility.length === 0 ||
     !intent.state ||

@@ -1,3 +1,4 @@
+import { POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import { quoteAmountForSettlement } from "../order/model.js";
 
 export class TradeRecoveryPendingError extends Error {
@@ -83,7 +84,7 @@ export function createSettlementPlan(input: SettlementPlanInput): SettlementPlan
 }
 
 function positiveInteger(value: string, label: string): bigint {
-  if (!/^[1-9]\d*$/.test(value)) {
+  if (!POSITIVE_INTEGER_TEXT.test(value)) {
     throw new Error(`${label} must be a canonical positive integer`);
   }
   return BigInt(value);
