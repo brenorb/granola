@@ -1,5 +1,6 @@
 export { GranolaApi, QuoteRepository } from "./api/granola-api.js";
 export type { CashuPort, GranolaState, PublicQuote } from "./api/granola-api.js";
+export type { RecoveryBackup, RecoveryStatus } from "./storage/profile-recovery.js";
 
 export { OrderApi, TEST_MARKET } from "./api/order-api.js";
 export type {

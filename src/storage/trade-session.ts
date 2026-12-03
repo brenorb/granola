@@ -1975,13 +1975,6 @@ const withDefaultTradeSessionLock: TradeSessionExclusiveRunner = async <T>(
   action
 );
 
-const withDefaultTradeEncryptionLock: TradeSessionExclusiveRunner = async <T>(
-  action: () => Promise<T>
-): Promise<T> => withSharedLock(
-  "granola-trade-sessions-encryption-key-write",
-  action
-);
-
 export class TradeSessionRepository {
   private readonly driver: StorageDriver;
   private readonly legacyDriver: StorageDriver | null;
@@ -1994,11 +1987,7 @@ export class TradeSessionRepository {
     this.legacyDriver = driver instanceof EncryptedStorageDriver ? null : driver;
     this.driver = driver instanceof EncryptedStorageDriver
       ? driver
-      : new EncryptedStorageDriver(
-        driver,
-        "granola-trade-sessions",
-        withDefaultTradeEncryptionLock
-      );
+      : new EncryptedStorageDriver(driver, "granola-trade-sessions");
     this.runExclusive = runExclusive;
   }
 

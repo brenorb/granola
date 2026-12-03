@@ -2,7 +2,7 @@
 
 The static app exposes the same wallet used by the human interface as
 `window.granola`. It is intentionally small. Read methods return summaries;
-bearer secrets are returned only by the explicitly dangerous backup method.
+bearer secrets are returned only by the explicit private backup/export methods.
 
 ## One shared page and optional local workspaces
 
@@ -29,6 +29,11 @@ must be reloaded and recomputed. Custom persistent `StorageDriver` adapters must
 provide the same `coordinationKey` for connections to the same backing store;
 the built-in IndexedDB driver supplies it automatically. Browser writes require
 Web Locks, including when using the SDK directly.
+Custom atomic storage adapters must also provide committed `entries()` snapshots
+and exclusive `setManyIf`, `deleteManyIf` and `resetDatabase` maintenance
+operations. Their checks and mutations must exclude all competing store access;
+reset must invalidate existing connections. The built-in drivers implement this
+lifecycle boundary.
 
 `TradeApi` requires a reservation reader and `runFundingExclusive`, supplied by
 the browser runtime from the same wallet operation lock. Admission excludes
@@ -91,8 +96,8 @@ const nextCheckpoint = await window.granola.advanceTrade(started.sessionId);
 const settled = await window.granola.runUntilSettled(started.sessionId);
 const currentTrade = await window.granola.getTrade(started.sessionId);
 
-const backup = await window.granola.createBackup();
-await window.granola.clearWallet("DELETE TEST WALLET");
+const recoveryBackup = await window.granola.createRecoveryBackup();
+const recoveryStatus = await window.granola.getRecoveryStatus();
 ```
 
 Amounts are canonical integer strings in the Cashu unit’s minor denomination:
@@ -112,16 +117,38 @@ proofs subsequently spent. Reload automatically attempts pending imports, and
 `recoverTokenImports()` retries them without needing the original token again.
 Partial, duplicate or mismatched mint restores stay pending. These operations
 require the saved profile key/data and the mint's exact-output restore support.
-`clearWallet` refuses to erase a pending import's recovery checkpoint.
+`createRecoveryBackup()` is the explicit private-material export: it includes
+wallet proofs, exact funding/import preparations, proof reservations, order and
+per-session keys, trade transcripts/outboxes and pending public publications.
+Keep the complete file private. Its fingerprint detects accidental edits; it
+does not authenticate who supplied a file. `createBackup()` remains a wallet-token
+export and explicitly excludes pending swaps and recovery keys.
+
+Restore a saved full archive with `restoreRecoveryBackup(archive,
+"RESTORE GRANOLA RECOVERY BACKUP")` in a new empty `?wallet=...` profile. It
+validates every known store and commits encrypted records atomically. It never
+merges over an existing profile. Stop the original profile before restoring;
+the archive preserves a snapshot, and recovery still depends on mint access,
+the saved data and the financial deadlines. A failed write can be retried.
+
+`clearWallet("DELETE TEST WALLET")` blocks pending imports, funding, trades,
+reservations, order keys and pending announcements. `resetProfile("RESET GRANOLA PROFILE")` also blocks
+unresolved state. Its deliberate override requires a current full archive and
+`resetProfile("RESET GRANOLA PROFILE " + archive.fingerprint.slice(0, 12),
+archive)`. The archive must still match the complete profile at deletion time;
+any intervening change requires a new backup. Browser buttons require typed
+confirmation and show obligation counts. A storage lifecycle lock prevents
+another tab from writing between the check and deletion, and reset invalidates
+existing connections.
 
 Custom `CashuPort.receiveToken` implementations must accept the checkpoint
 argument, persist preparation through `savePrepared` before spending, and reuse
 `checkpoint.prepared` on retry. The API rejects results without a matching
-durable checkpoint. Source-level consumers should keep wallet operations under
-their shared profile wallet lock; import requests also serialize with each other.
+durable checkpoint. The built-in SDK holds wallet ownership internally; custom
+trade adapters must share that operation lock through durable admission.
 
-`createBackup()` is the deliberate exception: its encoded tokens are spendable
-bearer instruments. Do not log, paste, publish, or commit its return value.
+`createBackup()` and `createRecoveryBackup()` are deliberate private-material
+exports. Do not log, paste, publish, or commit their return values.
 
 `enableMaker()` publishes each active order's authenticated order-key inbox
 registration and keeps the NIP-17 subscriptions open for the life of the page.

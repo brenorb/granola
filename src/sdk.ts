@@ -23,8 +23,11 @@ export interface GranolaBrowserFacade {
   receiveToken: GranolaApi["receiveToken"];
   recoverTokenImports: GranolaApi["recoverTokenImports"];
   createBackup: GranolaApi["createBackup"];
+  createRecoveryBackup: GranolaApi["createRecoveryBackup"];
+  restoreRecoveryBackup: GranolaApi["restoreRecoveryBackup"];
+  getRecoveryStatus: GranolaApi["getRecoveryStatus"];
   clearWallet: GranolaApi["clearWallet"];
-  resetProfile: (confirmation: string) => Promise<void>;
+  resetProfile: GranolaApi["resetProfile"];
   getMakerPublicKeys: OrderApi["getMakerPublicKeys"];
   getOrderBook: OrderApi["getOrderBook"];
   publishOrder: (input: PublishOrderInput) => Promise<OrderPublicationProgress>;

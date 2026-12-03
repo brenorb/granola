@@ -310,7 +310,7 @@ describe("Granola agent API", () => {
 
     expect(await api.createBackup()).toEqual({
       createdAt: expect.any(String),
-      warning: "Anyone with these tokens can spend them.",
+      warning: "Wallet-token export only; it excludes pending swaps and recovery keys. Anyone with these tokens can spend them.",
       tokens: [
         { mintUrl: batch.mintUrl, unit: "usd", amount: "500", token: "cashuBbackup" }
       ]

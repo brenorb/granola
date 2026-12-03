@@ -14,8 +14,7 @@ export class TokenImportRepository {
   private readonly encrypted: EncryptedStorageDriver;
 
   constructor(private readonly driver: AtomicStorageDriver) {
-    this.encrypted = new EncryptedStorageDriver(driver, "granola-token-imports",
-      action => withSharedLock("granola-token-imports-key-write", action));
+    this.encrypted = new EncryptedStorageDriver(driver, "granola-token-imports");
   }
 
   runExclusive<T>(action: () => Promise<T>): Promise<T> {

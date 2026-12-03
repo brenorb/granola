@@ -10,6 +10,7 @@ import { TokenImportRepository } from "../storage/token-import-repository.js";
 import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
 import { loadPrivateValue } from "../storage/private-migration.js";
 import { withStorageLock } from "../storage/mutation-lock.js";
+import { ProfileRecoveryRepository } from "../storage/profile-recovery.js";
 import {
   getWalletView,
   normalizeMintUrl,
@@ -128,6 +129,7 @@ export class QuoteRepository {
   }
 
   tokenImports(): TokenImportRepository { return new TokenImportRepository(this.driver); }
+  profileRecovery(): ProfileRecoveryRepository { return new ProfileRecoveryRepository(this.driver); }
 
   async load(): Promise<StoredQuote[]> {
     return withStorageLock(this.driver, "quotes", async () => {
@@ -304,7 +306,7 @@ export class GranolaApi {
     const wallet = await this.wallets.load();
     return {
       createdAt: new Date().toISOString(),
-      warning: "Anyone with these tokens can spend them.",
+      warning: "Wallet-token export only; it excludes pending swaps and recovery keys. Anyone with these tokens can spend them.",
       tokens: wallet.pockets.map((pocket) => ({
         mintUrl: pocket.mintUrl,
         unit: pocket.unit,
@@ -325,6 +327,15 @@ export class GranolaApi {
       throw new Error("Type DELETE TEST WALLET to clear bearer tokens");
     }
     if ((await this.imports.pending()).length) throw new Error("Recover pending token imports before clearing the wallet");
-    await Promise.all([this.wallets.clear(), this.quotes.clear(), this.imports.clear()]);
+    await this.quotes.profileRecovery().clearWallet(confirmation);
+  }
+
+  createRecoveryBackup() { return this.quotes.profileRecovery().createBackup(); }
+  getRecoveryStatus() { return this.quotes.profileRecovery().status(); }
+  restoreRecoveryBackup(backup: unknown, confirmation: string): Promise<void> {
+    return this.wallets.runExclusive(() => this.quotes.profileRecovery().restore(backup, confirmation));
+  }
+  resetProfile(confirmation: string, currentBackup?: unknown): Promise<void> {
+    return this.wallets.runExclusive(() => this.quotes.profileRecovery().reset(confirmation, currentBackup));
   }
 }

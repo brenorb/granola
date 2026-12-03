@@ -79,12 +79,28 @@ function setup(interruption?: Interruption) {
       })
     }
   };
-  const api = () => new GranolaApi(new WalletRepository(driver), new QuoteRepository(driver),
+  const api = (storage = driver) => new GranolaApi(new WalletRepository(storage), new QuoteRepository(storage),
     Object.assign(new CashuClient(), { wallet: async () => wallet, inspectToken: () => summary }));
   return { driver, wallet, api, savedOutputs, setBadRestore: (value: typeof badRestore) => { badRestore = value; } };
 }
 
 describe("durable token imports", () => {
+  it("recovers a lost mint response from a full backup after deleting the original profile", async () => {
+    const h = setup("after mint");
+    await expect(h.api().receiveToken(token)).rejects.toThrow("lost mint response");
+    const points = (await new TokenImportRepository(h.driver).pending())[0]!.prepared.preview.keepOutputs!.map(output => output.blindedMessage.B_);
+    const backup = await h.api().createRecoveryBackup();
+    await h.api().resetProfile(`RESET GRANOLA PROFILE ${backup.fingerprint.slice(0, 12)}`, backup);
+    const target = new MemoryStorageDriver();
+    const restored = h.api(target);
+    await restored.restoreRecoveryBackup(JSON.parse(JSON.stringify(backup)), "RESTORE GRANOLA RECOVERY BACKUP");
+    expect((await new TokenImportRepository(target).pending())[0]!.prepared.preview.keepOutputs!.map(output => output.blindedMessage.B_)).toEqual(points);
+    await restored.recoverTokenImports();
+    expect((await restored.getState()).wallet.balances).toEqual([{ unit: "sat", amount: "500", mintCount: 1, proofCount: 2 }]);
+    expect(h.wallet.prepareSwapToReceive).toHaveBeenCalledTimes(1);
+    expect(h.wallet.completeSwap).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["checkpoint", "before mint", "after mint", "local commit", "after commit"] as const)(
     "recovers exact outputs after an interruption at %s", async interruption => {
       const h = setup(interruption);

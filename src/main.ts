@@ -31,6 +31,7 @@ import { renderOrderBook } from "./ui/orderbook.js";
 import { publicationFeedback, renderPendingPublications } from "./ui/order-outbox.js";
 import { renderTrades } from "./ui/trades.js";
 import { confirmTakeOrder } from "./ui/trade-confirmation.js";
+import { confirmProfileDeletion } from "./ui/profile-deletion.js";
 import { endButtonFeedback, withButtonFeedback } from "./ui/button-feedback.js";
 import {
   renderActivityLog,
@@ -38,6 +39,7 @@ import {
   type ActivityEntry
 } from "./ui/activity-log.js";
 import type { PublicTradeView } from "./trade/session.js";
+import type { RecoveryBackup } from "./storage/profile-recovery.js";
 
 declare global {
   interface Window { granola: GranolaBrowserFacade; }
@@ -369,13 +371,11 @@ const granola: GranolaBrowserFacade = {
   receiveToken: api.receiveToken.bind(api),
   recoverTokenImports: api.recoverTokenImports.bind(api),
   createBackup: () => locked(() => api.createBackup()),
+  createRecoveryBackup: api.createRecoveryBackup.bind(api),
+  restoreRecoveryBackup: api.restoreRecoveryBackup.bind(api),
+  getRecoveryStatus: api.getRecoveryStatus.bind(api),
   clearWallet: api.clearWallet.bind(api),
-  resetProfile: async (confirmation) => {
-    if (confirmation !== "RESET GRANOLA PROFILE") {
-      throw new Error("Type RESET GRANOLA PROFILE to erase this profile");
-    }
-    await driver.resetDatabase();
-  },
+  resetProfile: api.resetProfile.bind(api),
   getMakerPublicKeys: orderApi.getMakerPublicKeys.bind(orderApi),
   getOrderBook: orderApi.getOrderBook.bind(orderApi),
   publishOrder: publishOrderWithFunding,
@@ -665,32 +665,49 @@ orderForm.addEventListener("submit", (event) => {
 });
 
 const backupButton = byId<HTMLButtonElement>("backup");
+let downloadedRecoveryBackup: RecoveryBackup | undefined;
 backupButton.addEventListener("click", () => {
   void withButtonFeedback(backupButton, "Preparing…", async () => {
-    const backup = await granola.createBackup();
+    const backup = await granola.createRecoveryBackup();
     const data = JSON.stringify(backup, null, 2);
     const url = URL.createObjectURL(new Blob([data], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `granola-${profile}-bearer-backup.json`;
+    link.download = `granola-${profile}-recovery-backup.json`;
     link.click();
     URL.revokeObjectURL(url);
-    log(`Downloaded a bearer backup containing ${backup.tokens.length} token pocket(s)`);
-    report("Bearer backup downloaded — keep it private");
+    downloadedRecoveryBackup = backup;
+    log("Downloaded the full private recovery backup");
+    report("Recovery backup downloaded — keep it private");
   }).catch((error: unknown) => report(messageOf(error), true));
+});
+
+const restoreInput = byId<HTMLInputElement>("restore-recovery");
+restoreInput.addEventListener("change", () => {
+  const file = restoreInput.files?.[0];
+  if (!file) return;
+  void (async () => {
+    if (file.size > 64 * 1024 * 1024) throw new Error("Recovery backup is too large");
+    const confirmation = window.prompt("Restore into this empty profile only. Stop the original profile first. Type RESTORE GRANOLA RECOVERY BACKUP to continue.");
+    if (confirmation === null) return;
+    await granola.restoreRecoveryBackup(JSON.parse(await file.text()), confirmation);
+    window.location.reload();
+  })().catch((error: unknown) => report(messageOf(error), true)).finally(() => { restoreInput.value = ""; });
 });
 
 const clearWalletButton = byId<HTMLButtonElement>("clear-wallet");
 clearWalletButton.addEventListener("click", () => {
-  void withButtonFeedback(clearWalletButton, "Erasing…", () => granola.clearWallet("DELETE TEST WALLET"))
-    .then(async () => { await refresh(); log("Erased this profile’s local wallet"); report("Local wallet erased"); })
+  void withButtonFeedback(clearWalletButton, "Erasing…", () => confirmProfileDeletion(
+    "wallet", granola, downloadedRecoveryBackup, message => window.prompt(message)))
+    .then(async erased => { if (!erased) return; await refresh(); log("Erased this profile’s local wallet"); report("Local wallet erased"); })
     .catch((error: unknown) => report(messageOf(error), true));
 });
 
 const resetProfileButton = byId<HTMLButtonElement>("reset-profile");
 resetProfileButton.addEventListener("click", () => {
-  void withButtonFeedback(resetProfileButton, "Restarting…", () => granola.resetProfile("RESET GRANOLA PROFILE"))
-    .then(() => window.location.reload())
+  void withButtonFeedback(resetProfileButton, "Restarting…", () => confirmProfileDeletion(
+    "profile", granola, downloadedRecoveryBackup, message => window.prompt(message)))
+    .then(erased => { if (erased) window.location.reload(); })
     .catch((error: unknown) => report(messageOf(error), true));
 });
 

@@ -14,6 +14,7 @@ import type {
   RedactedLockSummary
 } from "../cashu/trade-client.js";
 import type { ExpectedHtlcLock } from "../cashu/htlc.js";
+import { ProfileRecoveryRepository } from "../storage/profile-recovery.js";
 import type { WalletPocket, WalletState } from "../core/wallet.js";
 import type { ExactMarket } from "../order/model.js";
 import { createInboxList } from "../nostr/inbox.js";
@@ -457,7 +458,8 @@ describe("two-party coordinator happy path", () => {
     selectedMarket: ExactMarket,
     side: "buy" | "sell" = "sell",
     pendingObservations = 0,
-    publicOffline = false
+    publicOffline = false,
+    restoreTakerAfterLock = false
   ): Promise<void> {
     const makerOrderKey = secret(1);
     const makerPubkey = getPublicKey(makerOrderKey);
@@ -500,11 +502,11 @@ describe("two-party coordinator happy path", () => {
     const cashu = new MemoryCashuMint();
     cashu.pendingObservations = pendingObservations;
     const makerDriver = new MemoryStorageDriver();
-    const takerDriver = new MemoryStorageDriver();
+    let takerDriver = new MemoryStorageDriver();
     const makerSessions = new TradeSessionRepository(makerDriver);
-    const takerSessions = new TradeSessionRepository(takerDriver);
+    let takerSessions = new TradeSessionRepository(takerDriver);
     const makerWallet = new WalletRepository(makerDriver);
-    const takerWallet = new WalletRepository(takerDriver);
+    let takerWallet = new WalletRepository(takerDriver);
     await makerWallet.save(fundedWallet(
       side === "sell" ? selectedMarket.baseMint : selectedMarket.quoteMint,
       side === "sell" ? selectedMarket.baseUnit : selectedMarket.quoteUnit,
@@ -546,7 +548,7 @@ describe("two-party coordinator happy path", () => {
       reservations: new ProofReservationRepository(makerDriver),
       entropy: effectEntropy(1_000)
     });
-    const takerEffects = new GranolaCoordinatorEffects({
+    let takerEffects = new GranolaCoordinatorEffects({
       ...common,
       wallet: takerWallet,
       reservations: new ProofReservationRepository(takerDriver),
@@ -559,7 +561,7 @@ describe("two-party coordinator happy path", () => {
       effects: makerEffects,
       now: tick
     });
-    const takerCoordinator = new TradeCoordinator({
+    let takerCoordinator = new TradeCoordinator({
       repository: takerSessions,
       effects: takerEffects,
       now: tick
@@ -634,9 +636,27 @@ describe("two-party coordinator happy path", () => {
     ]);
 
     let steps = 0;
+    let restoredAfterLock = false;
     while (steps++ < 200) {
       const maker = (await makerSessions.get(SESSION_ID))!;
       const taker = (await takerSessions.get(SESSION_ID))!;
+      if (restoreTakerAfterLock && !restoredAfterLock &&
+        taker.privateState.cashuOperation?.kind === "outgoing-lock" &&
+        taker.privateState.cashuOperation.status === "wallet_applied" &&
+        taker.privateState.outbox?.message.type === "quote_lock") {
+        const recovery = new ProfileRecoveryRepository(takerDriver);
+        const archive = await recovery.createBackup();
+        await recovery.reset(`RESET GRANOLA PROFILE ${archive.fingerprint.slice(0, 12)}`, archive);
+        takerDriver = new MemoryStorageDriver();
+        await new ProfileRecoveryRepository(takerDriver).restore(JSON.parse(JSON.stringify(archive)), "RESTORE GRANOLA RECOVERY BACKUP");
+        takerSessions = new TradeSessionRepository(takerDriver);
+        expect((await takerSessions.get(SESSION_ID))?.privateState.outbox?.wrapper.id).toBe(taker.privateState.outbox.wrapper.id);
+        takerWallet = new WalletRepository(takerDriver);
+        takerEffects = new GranolaCoordinatorEffects({ ...common, wallet: takerWallet,
+          reservations: new ProofReservationRepository(takerDriver), entropy: effectEntropy(3_000) });
+        takerCoordinator = new TradeCoordinator({ repository: takerSessions, effects: takerEffects, now: tick });
+        restoredAfterLock = true;
+      }
       const makerAction = nextCoordinatorAction(maker, coordinatorTime);
       const takerAction = nextCoordinatorAction(taker, coordinatorTime);
       if (makerAction.kind === "none" && takerAction.kind === "none") break;
@@ -692,6 +712,7 @@ describe("two-party coordinator happy path", () => {
     if (steps >= 200) {
       throw new Error(`Happy path stalled: ${actionTrace.slice(-20).join(", ")}`);
     }
+    if (restoreTakerAfterLock) expect(restoredAfterLock).toBe(true);
     expect(actionTrace).toHaveLength(36 + pendingObservations);
     expect(transport.calls.registrations).toBe(3);
     expect(actionTrace.slice(0, 4)).toEqual([
@@ -830,6 +851,10 @@ describe("two-party coordinator happy path", () => {
       expect(publicJson).not.toContain(secretValue);
     }
   }
+
+  it("settles after deleting and restoring the taker profile while its HTLC funds are locked", async () => {
+    await settleHappyPath(TEST_MARKET, "sell", 0, false, true);
+  });
 
   it("settles with public/discovery relays disconnected and resumes announcements after restart", async () => {
     await settleHappyPath(TEST_MARKET, "sell", 0, true);

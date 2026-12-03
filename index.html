@@ -98,9 +98,10 @@
       <div class="work-grid">
         <section class="panel" aria-labelledby="custody-title">
           <p class="eyebrow">04 / Custody</p>
-          <h2 id="custody-title">Back up or delete your wallet</h2>
-          <p>Your proofs live only in this browser profile’s IndexedDB. A backup contains spendable bearer tokens.</p>
-          <button id="backup" type="button">Download bearer backup</button>
+          <h2 id="custody-title">Back up, restore or delete</h2>
+          <p>A full recovery backup includes wallet funds, pending swaps and recovery keys. Anyone with the file can control this profile. Keep it private.</p>
+          <button id="backup" type="button">Download recovery backup</button>
+          <label>Restore into an empty profile <input id="restore-recovery" type="file" accept="application/json,.json"></label>
           <details>
             <summary>Danger zone</summary>
             <button id="clear-wallet" class="danger" type="button">Erase local wallet</button>
