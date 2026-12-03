@@ -1,7 +1,8 @@
 import type { PreparedTokenReceive } from "../cashu/client.js";
 import { canonicalJson } from "../core/canonical-json.js";
 import { withSharedLock } from "../core/lock.js";
-import type { WalletState } from "../core/wallet.js";
+import { addProofs, createEmptyWallet, type WalletState } from "../core/wallet.js";
+import { RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes, boundedTextBytes } from "../core/resource-limits.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
 import type { AtomicStorageDriver, WalletRepository } from "./wallet-repository.js";
 import { IMPORTS_KEY, loadTokenImports, type ImportRecord, type PendingImport } from "./token-import-state.js";
@@ -9,6 +10,30 @@ import { ProofReservationRepository } from "./proof-reservation-repository.js";
 import { withStorageLock } from "./mutation-lock.js";
 import { tokenImportInputs } from "../cashu/import-inputs.js";
 
+export const TOKEN_IMPORT_RETENTION = Object.freeze({
+  records: 512, pending: 8, bytes: RESOURCE_LIMITS.privateStoreBytes, recordBytes: RESOURCE_LIMITS.sessionBytes
+});
+
+function importRecordBytes(record: ImportRecord, ceiling: number): number {
+  if (record.status === "credited") return boundedJsonBytes(record, ceiling);
+  // Token text is an opaque blob with its own decoding ceiling, rather than an
+  // ordinary JSON field. Charge both representations retained by the journal.
+  return boundedTextBytes(record.token, ceiling) + boundedJsonBytes(record.prepared, ceiling) + 256;
+}
+
+function assertImportAdmission(records: ImportRecord[], record: PendingImport): void {
+  if (records.length >= TOKEN_IMPORT_RETENTION.records ||
+    records.filter(item => item.status === "prepared").length >= TOKEN_IMPORT_RETENTION.pending ||
+    importRecordBytes(record, TOKEN_IMPORT_RETENTION.recordBytes) > TOKEN_IMPORT_RETENTION.recordBytes) {
+    throw new ResourceLimitError();
+  }
+  let charged = TOKEN_IMPORT_RETENTION.recordBytes + 2048;
+  for (const item of records) {
+    const size = importRecordBytes(item, TOKEN_IMPORT_RETENTION.bytes);
+    charged += item.status === "prepared" ? Math.max(size, TOKEN_IMPORT_RETENTION.recordBytes) : size;
+    if (charged > TOKEN_IMPORT_RETENTION.bytes) throw new ResourceLimitError();
+  }
+}
 
 /** Private checkpoints and completion receipts share the wallet's atomic driver. */
 export class TokenImportRepository {
@@ -44,9 +69,18 @@ export class TokenImportRepository {
         if (canonicalJson(existing) !== canonicalJson(record)) throw new Error("Token import checkpoint changed");
         return;
       }
+      assertImportAdmission(records, record);
+      if (!/^[0-9a-f]{64}$/.test(id) || prepared.version !== 1 || !record.token) {
+        throw new Error("Token import storage is corrupt");
+      }
+      const inputs = tokenImportInputs(prepared);
+      if (!inputs.proofs.length || new Set(inputs.proofs.map(proof => proof.secret)).size !== inputs.proofs.length) {
+        throw new Error("Token import storage is corrupt");
+      }
+      addProofs(createEmptyWallet(), inputs);
       const allocated = new Set((await new ProofReservationRepository(this.driver).load()).reservations
         .map(item => item.proofSecret));
-      if (tokenImportInputs(prepared).proofs.some(proof => allocated.has(proof.secret))) {
+      if (inputs.proofs.some(proof => allocated.has(proof.secret))) {
         throw new Error("Selected proof is already reserved");
       }
       await this.encrypted.set(IMPORTS_KEY, [...records, record]);

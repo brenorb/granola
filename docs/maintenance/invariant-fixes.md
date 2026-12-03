@@ -102,6 +102,15 @@ receipts may still authorize their offline stale-input repair. Regressions cover
 JSON/CBOR bounds, supported URI forms, exact large integers, zero mint/checkpoint
 work on refusal, and full-backup restoration of an older oversized checkpoint.
 
+Import-journal admission retains at most 512 records and eight pending imports.
+New token-plus-preparation records fit within 512 KiB, and each unresolved import
+charges at least that much against an 8 MiB store budget. Receipts remain durable
+for idempotency; new imports are refused before submission when capacity is full.
+Exact retries and atomic credit of existing/legacy larger journals bypass new
+admission limits. Regressions cover record/pending/byte ceilings, retained receipts,
+pending-slot release, oversized manifest refusal before mint submission, and
+unchanged legacy checkpoint recovery.
+
 Financial integer strings and protocol counters are capped at 32 decimal digits
 before BigInt/SDK conversion; settlement arithmetic must produce a result within
 that cap. This applies consistently to order/wallet/trade admission, wire fields,

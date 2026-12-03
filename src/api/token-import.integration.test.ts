@@ -93,6 +93,18 @@ function setup(interruption?: Interruption) {
 }
 
 describe("durable token imports", () => {
+  it("rejects a newly oversized prepared manifest before mint submission", async () => {
+    const h = setup();
+    const preview = await h.wallet.prepareSwapToReceive();
+    h.wallet.prepareSwapToReceive.mockResolvedValue({ ...preview,
+      inputs: Array.from({ length: 9 }, (_, index) => ({
+        amount: Amount.from(index === 8 ? 492 : 1), id: keysetId, secret: "x".repeat(60000) + index, C: generator
+      })) });
+    await expect(h.api().receiveToken(token)).rejects.toThrow("Resource limit");
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+    expect(await new TokenImportRepository(h.driver).pending()).toHaveLength(0);
+  });
+
   it("recovers a legacy import larger than new admission limits from its exact checkpoint without decoding", async () => {
     const h = setup("after mint");
     await expect(h.api().receiveToken(token)).rejects.toBeInstanceOf(PublicOperationError);
