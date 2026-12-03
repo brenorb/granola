@@ -1,4 +1,5 @@
 import { TradeSessionRepository } from "../storage/trade-session.js";
+import { offlineMintClock } from "../../tests/helpers/mint-clock.js";
 import { createOrderResponse } from "../trade/order-response.js";
 import { advanceAtomicSwapChoreography, initialAtomicSwapChoreography, validateAtomicSwapMessage } from "../trade/atomic-messages.js";
 import { OrderOutboxRepository } from "../storage/order-outbox.js";
@@ -207,6 +208,7 @@ class BookPort {
 }
 
 class MintPort {
+  readonly sampleMintClock = vi.fn((mintUrl: string) => offlineMintClock(mintUrl, now));
   readonly inspectTradeMint = vi.fn(async (
     mintUrl: string,
     unit: string
@@ -398,6 +400,72 @@ function options(overrides: Partial<TradeApiOptions> = {}): {
 }
 
 describe("trade start API", () => {
+  it.each(["maker", "taker"] as const)("uses independently sampled clocks when admitting a %s session", async role => {
+    const mintPort = new MintPort();
+    mintPort.sampleMintClock.mockImplementation(mint => offlineMintClock(mint, mint === baseMint ? now + 10 : now - 5));
+    const factories = { createMaker: vi.fn(factory().createMaker), createTaker: vi.fn(factory().createTaker) };
+    const fixture = options({ cashu: mintPort, sessionFactory: factories,
+      wallets: { load: async () => role === "maker" ? wallet(baseMint, "sat", "1000") : wallet(quoteMint, "usd", "20") } });
+    if (role === "maker") await fixture.api.acceptReserveProposal(await proposal());
+    else await fixture.api.takeOrder({ requestId, address: order().address, expectedProjectionId: order().eventId,
+      expectedRevision: "0", fillBaseAmount: "1000" });
+    const session = [...fixture.sessions.values.values()][0]!;
+    expect(session.plan.anchor).toBe(now + 11);
+    const factoryCall = role === "maker" ? factories.createMaker.mock.calls[0]![0] : factories.createTaker.mock.calls[0]![0];
+    expect(factoryCall.clocks).toEqual({ localNow: now, baseMintNow: now + 11, quoteMintNow: now - 4 });
+    expect(mintPort.sampleMintClock.mock.calls).toEqual([[baseMint], [quoteMint]]);
+  });
+
+  it.each(["maker", "taker"] as const)("rejects unverified, stale, unsupported or skewed clocks before %s funding and persistence", async role => {
+    for (const scenario of ["skew ahead", "skew behind", "unsupported", "wrong mint", "stale", "copy"] as const) {
+      const mintPort = new MintPort();
+      mintPort.sampleMintClock.mockImplementation(async mint => {
+        if (mint !== baseMint) return offlineMintClock(mint, now);
+        if (scenario === "unsupported") throw new Error("Mint does not report a valid NUT-06 server clock");
+        let tick = 0;
+        const sample = await offlineMintClock(scenario === "wrong mint" ? quoteMint : mint,
+          scenario === "skew ahead" ? now + 31 : scenario === "skew behind" ? now - 31 : now, () => tick);
+        if (scenario === "stale") tick = 5001;
+        return scenario === "copy" ? { ...sample } : sample;
+      });
+      const fixture = options({ cashu: mintPort,
+        wallets: { load: async () => role === "maker" ? wallet(baseMint, "sat", "1000") : wallet(quoteMint, "usd", "20") } });
+      const start = role === "maker" ? fixture.api.acceptReserveProposal(await proposal())
+        : fixture.api.takeOrder({ requestId, address: order().address, expectedProjectionId: order().eventId,
+          expectedRevision: "0", fillBaseAmount: "1000" });
+      await expect(start, scenario).rejects.toThrow(/Mint (clock|does not report)/);
+      expect(fixture.spendability.inspectTradeSpendability).not.toHaveBeenCalled();
+      expect(fixture.sessions.values.size).toBe(0);
+    }
+  });
+
+  it("resumes an admitted request without requiring clock availability again", async () => {
+    const fixture = options();
+    const input = { requestId, address: order().address, expectedProjectionId: order().eventId,
+      expectedRevision: "0", fillBaseAmount: "1000" };
+    const first = await fixture.api.takeOrder(input);
+    fixture.mints.sampleMintClock.mockRejectedValue(new Error("Mint does not report a valid NUT-06 server clock"));
+    await expect(fixture.api.takeOrder(input)).resolves.toEqual(first);
+    expect(fixture.mints.sampleMintClock).toHaveBeenCalledTimes(2);
+  });
+
+  it("samples one clock for a same-mint SAT/USD settlement with distinct unit keysets", async () => {
+    const sharedMarket = { ...market, quoteMint: baseMint };
+    const books = new BookPort();
+    books.current!.state.requested.acceptable_mints = [baseMint];
+    const loaded = await books.loadBook();
+    loaded.book.market = sharedMarket;
+    books.loadBook.mockResolvedValue(loaded);
+    const mints = new MintPort();
+    mints.inspectTradeMint.mockImplementation(async (mintUrl, unit) => ({ mintUrl, unit,
+      keysetId: unit === "sat" ? baseKeyset : quoteKeyset, inputFeePpk: 0, supportsDleq: true }));
+    const fixture = options({ orders: books, cashu: mints, market: sharedMarket,
+      wallets: { load: async () => wallet(baseMint, "usd", "20") } });
+    const view = await fixture.api.takeOrder({ requestId, address: order().address, expectedProjectionId: order().eventId,
+      expectedRevision: "0", fillBaseAmount: "1000" });
+    expect(view.terms).toMatchObject({ baseMint, quoteMint: baseMint, baseKeyset, quoteKeyset });
+    expect(mints.sampleMintClock.mock.calls).toEqual([[baseMint]]);
+  });
   it("delegates list/get/advance through redacted coordinator views", async () => {
     const session = await createTakerSession({
       order: order(),

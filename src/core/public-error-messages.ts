@@ -1,6 +1,10 @@
 // Approved exact public messages. Never admit a prefix, interpolation, cause or remote detail.
 export const PUBLIC_ERROR_MESSAGES: ReadonlySet<string> = new Set([
   "Clock sample is invalid",
+  "Mint clock request uncertainty exceeds five seconds",
+  "Mint does not report a valid NUT-06 server clock",
+  "Mint clock evidence is stale or belongs to another mint",
+  "Mint clock differs from the local clock by more than 30 seconds",
   "Live inbox event signature is invalid",
   "Relay snapshot unavailable",
   "Relay query timed out",

@@ -17,7 +17,7 @@ export const boundedMintRequest: RequestFn = async <T>(options: Parameters<Reque
         method: options.method ?? (options.requestBody === undefined ? "GET" : "POST"),
         headers: { Accept: "application/json", "Content-Type": "application/json", ...options.headers },
         ...(body === undefined ? {} : { body }),
-        credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal
+        credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error", signal
       });
     } catch { throw new NetworkError("Mint connection failed"); }
     const retryHeader = response.headers?.get("Retry-After");

@@ -59,6 +59,19 @@ For the testnet demonstration, after confirming each participating mint clock is
 - reservation expiry at `anchor + 30 minutes` and no later than order expiry;
 - refund attempts only after the relevant mint confirms expiry plus 60 seconds.
 
+Admission samples the optional server `time` field from a fresh
+[NUT-06 `/v1/info` response](https://github.com/cashubtc/nuts/blob/main/06.md)
+for every distinct mint. This settlement profile requires that field even though
+NUT-06 makes it optional. Missing/invalid time, a request interval over five
+seconds, evidence older than five seconds, or a complete uncertainty interval
+outside the 30-second drift bound rejects new admission. The interval includes
+integer-second quantization, the request/body-read duration and elapsed time
+since receipt; its upper bound supplies the mint clock used in the anchor.
+The metadata cache, HTTP Date and copied local values are not clock evidence.
+Clock requests use the configured origin without redirects or browser caching.
+This still assumes the mint honestly reports its HTLC evaluation clock and the
+HTTPS endpoint is intact; the sample is not a cryptographically signed clock.
+
 Receiver spending remains possible after a NUT-14 locktime, so expiry creates a receiver/refunder race rather than revoking receiver authority. Implementations stop initiating claims at the cutoffs and enter recovery mode. They do not treat equality with a locktime as safe.
 
 New sessions use this 10/20/30-minute profile. Maker persists the plan before

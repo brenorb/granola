@@ -60,7 +60,7 @@ describe("bounded mint HTTP", () => {
     const result = await boundedMintRequest<{ amount: bigint }>({ endpoint: "https://mint.invalid/v1/swap", requestBody: { amount: 9007199254740993n } });
     expect(result.amount).toBe(9007199254740993n);
     expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-      body: '{"amount":9007199254740993}', credentials: "omit", referrerPolicy: "no-referrer"
+      body: '{"amount":9007199254740993}', credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", cache: "no-store"
     }));
   });
 });

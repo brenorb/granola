@@ -1,4 +1,5 @@
 import { POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
+import { MintClockSampler, type MintClockSample } from "./mint-clock.js";
 import {
   Amount,
   deserializeProofs,
@@ -193,6 +194,12 @@ function capabilitiesFromInfo(
 }
 
 export class CashuClient {
+  private readonly clockSampler = new MintClockSampler();
+
+  sampleMintClock(mintUrl: string): Promise<MintClockSample> {
+    return this.clockSampler.sample(mintUrl);
+  }
+
   private wallet(mintUrl: string, unit = "sat", refresh = false): Promise<Wallet> {
     return loadMintWallet(mintUrl, unit, refresh);
   }

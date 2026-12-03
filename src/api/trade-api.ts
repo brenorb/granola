@@ -1,4 +1,5 @@
 import { nonRegressingUnixClock } from "../core/clock.js";
+import { assertAlignedMintClock, type MintClockSample } from "../cashu/mint-clock.js";
 import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import { protectPublicMethods } from "../core/public-error.js";
 import { verifyEvent } from "nostr-tools/pure";
@@ -52,6 +53,7 @@ export interface TradeOrderBookPort {
 
 export interface TradeMintPreflightPort {
   inspectTradeMint(mintUrl: string, unit: string): Promise<TradeMintPreflight>;
+  sampleMintClock(mintUrl: string): Promise<MintClockSample>;
 }
 
 export interface TradeWalletPort {
@@ -315,17 +317,14 @@ export class TradeApi {
       currentTime
     );
     const selectedMarket = await this.preflightMarket(order);
+    const clocks = await this.settlementClocks(selectedMarket);
     const session = await this.sessionFactory.createTaker({
       order,
       expectedOrderProjectionId: input.expectedProjectionId,
       expectedOrderRevision: input.expectedRevision,
       market: selectedMarket,
       fillBaseAmount: input.fillBaseAmount,
-      clocks: {
-        localNow: currentTime,
-        baseMintNow: currentTime,
-        quoteMintNow: currentTime
-      }
+      clocks
     });
     return this.runFundingExclusive(async () => {
       await this.verifyFunding(
@@ -357,15 +356,12 @@ export class TradeApi {
       true
     );
     const selectedMarket = await this.preflightMarket(order);
+    const clocks = await this.settlementClocks(selectedMarket);
     const session = await this.sessionFactory.createMaker({
       order,
       proposal,
       market: selectedMarket,
-      clocks: {
-        localNow: currentTime,
-        baseMintNow: currentTime,
-        quoteMintNow: currentTime
-      }
+      clocks
     });
     return this.runFundingExclusive(async () => {
       await this.verifyFunding(
@@ -385,6 +381,15 @@ export class TradeApi {
       throw new Error("Trade API clock must be a non-negative Unix timestamp");
     }
     return value;
+  }
+
+  private async settlementClocks(market: SessionMarketSelection): Promise<TakerSessionInput["clocks"]> {
+    const samples = new Map(await Promise.all([...new Set([market.baseMint, market.quoteMint])].map(async mint =>
+      [mint, await this.cashu.sampleMintClock(mint)] as const)));
+    const localNow = this.currentTime();
+    return { localNow,
+      baseMintNow: assertAlignedMintClock(samples.get(market.baseMint)!, market.baseMint, localNow),
+      quoteMintNow: assertAlignedMintClock(samples.get(market.quoteMint)!, market.quoteMint, localNow) };
   }
 
   private async verifyFunding(
