@@ -1,3 +1,4 @@
+import { nonRegressingUnixClock, type NonRegressingUnixClock } from "../core/clock.js";
 import {
   Amount,
   OutputData,
@@ -314,10 +315,11 @@ interface OpenedLock {
 }
 
 export class CashuTradeClient {
+  private readonly now: NonRegressingUnixClock;
   constructor(
     private readonly dependencies: CashuTradeDependencies = defaultDependencies(),
-    private readonly now: () => number = () => Math.floor(Date.now() / 1000)
-  ) {}
+    now?: () => number
+  ) { this.now = nonRegressingUnixClock(now); }
 
   private assertSubmissionTime(artifact: PreparedTradeOperation): void {
     const now = this.now();
@@ -337,6 +339,7 @@ export class CashuTradeClient {
     expected: ExpectedHtlcLock;
     now: number;
   }): Promise<PreparedTradeOperation> {
+    this.now(input.now);
     const mintUrl = normalizeMintUrl(input.pocket.mintUrl);
     const unit = input.pocket.unit.trim().toLowerCase();
     assertTrade(unit.length > 0, "unit");
@@ -435,6 +438,7 @@ export class CashuTradeClient {
     now: number;
     claimCutoff: number;
   }): Promise<PreparedTradeOperation> {
+    this.now(input.now);
     const opened = await this.openValidated(input.token, input.expected, "redemption");
     assertTrade(Number.isSafeInteger(input.claimCutoff) && input.claimCutoff >= 0 &&
       input.claimCutoff <= input.expected.locktime - 120, "claim-cutoff");
@@ -471,6 +475,7 @@ export class CashuTradeClient {
     now: number;
     expiryGrace?: number;
   }): Promise<PreparedTradeOperation> {
+    this.now(input.now);
     const opened = await this.openValidated(input.token, input.expected, "redemption");
     const preview = await prepareHtlcRefund(opened.wallet, {
       lockedProofs: opened.proofs,

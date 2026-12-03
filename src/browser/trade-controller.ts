@@ -1,3 +1,4 @@
+import { nonRegressingUnixClock, type NonRegressingUnixClock } from "../core/clock.js";
 import type {
   TakeOrderInput,
   TradeApi
@@ -146,7 +147,7 @@ export class BrowserTradeController {
   private readonly inboxRelay: string;
   private readonly makerIdentity: BrowserTradeControllerOptions["makerIdentity"];
   private readonly ensureRelayReady: (() => Promise<void>) | undefined;
-  private readonly now: () => number;
+  private readonly now: NonRegressingUnixClock;
   private readonly startSubscription: StartSubscription;
   private readonly openProposal: NonNullable<
     BrowserTradeControllerOptions["openProposal"]
@@ -177,7 +178,7 @@ export class BrowserTradeController {
     this.inboxRelay = options.inboxRelay;
     this.makerIdentity = options.makerIdentity;
     this.ensureRelayReady = options.ensureRelayReady;
-    this.now = options.now ?? (() => Math.floor(Date.now() / 1_000));
+    this.now = nonRegressingUnixClock(options.now);
     this.startSubscription = options.startSubscription ?? startTradeSubscription;
     this.openProposal = options.openProposal ??
       ((event, secretKey, openOptions) =>
@@ -588,7 +589,7 @@ export class BrowserTradeController {
     const session = await this.sessions.get(sessionId);
     if (
       session === undefined ||
-      nextCoordinatorAction(session, this.now()).kind !== "poll_inbox"
+      nextCoordinatorAction(session, this.now(session.updatedAt)).kind !== "poll_inbox"
     ) return;
     if (this.transport.hasBufferedLiveEvent(this.sessionPubkey(session))) return;
     await this.waitForSettlementSignal(sessionId, observedSignal);

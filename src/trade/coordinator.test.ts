@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { nonRegressingUnixClock } from "../core/clock.js";
 
 import type { CoordinatorAction } from "./coordinator-plan.js";
 import {
@@ -255,6 +256,25 @@ function trackingSessionLock(): {
 }
 
 describe("durable trade coordinator shell", () => {
+  it("seeds scheduling from the saved local timestamp after rollback and reload", async () => {
+    const current = session();
+    current.privateState.inbox.status = "unregistered";
+    current.privateState.inbox.event = null;
+    const repository = new MemorySessionRepository(current);
+    let tick = 0;
+    const clock = nonRegressingUnixClock(() => current.updatedAt - 3600, () => tick);
+    const applyLocal = vi.fn(port().applyLocal);
+    const coordinator = new TradeCoordinator({ repository, effects: port({ applyLocal }), now: clock });
+    await coordinator.advance(current.sessionId);
+    expect(applyLocal.mock.calls[0]![0].now).toBe(current.updatedAt);
+    tick = 60_000;
+    await coordinator.advance(current.sessionId);
+    expect((await repository.get(current.sessionId))!.updatedAt).toBe(current.updatedAt + 60);
+    const reloaded = new TradeCoordinator({ repository, effects: port({ applyLocal }), now: () => current.updatedAt - 3600 });
+    await reloaded.advance(current.sessionId);
+    expect(applyLocal.mock.calls[2]![0].now).toBe(current.updatedAt + 60);
+    expect(repository.save).toHaveBeenCalledTimes(3);
+  });
   it("lists and gets only redacted views, while none performs no save or effect", async () => {
     const repository = new MemorySessionRepository(session());
     const effects = port({

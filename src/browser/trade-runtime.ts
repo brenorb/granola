@@ -1,3 +1,4 @@
+import { nonRegressingUnixClock } from "../core/clock.js";
 import { withSharedLock } from "../core/lock.js";
 import { createOrderResponse } from "../trade/order-response.js";
 import { makerSessionOwnsOrder } from "../trade/session.js";
@@ -124,7 +125,7 @@ export interface BrowserInboxPort
 export async function createBrowserTradeRuntime(
   input: CreateBrowserTradeRuntimeInput
 ): Promise<BrowserTradeRuntime> {
-  const now = input.now ?? (() => Math.floor(Date.now() / 1_000));
+  const now = nonRegressingUnixClock(input.now);
   const currentTime = now();
   if (!Number.isSafeInteger(currentTime) || currentTime < 0) {
     throw new Error("Trade runtime clock must be a non-negative Unix timestamp");
@@ -172,7 +173,7 @@ export async function createBrowserTradeRuntime(
     orderOutbox: input.orderOutbox,
     orderReader: input.orderService,
     nostr: transport,
-    cashu: input.cashuTrade ?? new CashuTradeClient(),
+    cashu: input.cashuTrade ?? new CashuTradeClient(undefined, now),
     wallet: input.wallet,
     reservations,
     makerIdentity: input.makerIdentity,

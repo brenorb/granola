@@ -1,3 +1,4 @@
+import { nonRegressingUnixClock } from "../core/clock.js";
 import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import { protectPublicMethods } from "../core/public-error.js";
 import { verifyEvent } from "nostr-tools/pure";
@@ -270,7 +271,7 @@ export class TradeApi {
     if (!exactMarket(this.market, options.market)) {
       throw new Error("Trade API market must use canonical mint URLs");
     }
-    this.now = options.now ?? (() => Math.floor(Date.now() / 1_000));
+    this.now = nonRegressingUnixClock(options.now);
     this.sessionFactory = options.sessionFactory ?? defaultSessionFactory;
     protectPublicMethods<TradeApi>(this, {
       listTrades: true, getTrade: true, advanceTrade: true, takeOrder: true, acceptReserveProposal: true

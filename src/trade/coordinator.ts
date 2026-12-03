@@ -10,6 +10,7 @@ import {
 } from "./session.js";
 
 import { canonicalJson } from "../core/canonical-json.js";
+import { nonRegressingUnixClock, type NonRegressingUnixClock } from "../core/clock.js";
 
 export interface CoordinatorSessionRepository {
   list(): Promise<TradeSession[]>;
@@ -406,7 +407,7 @@ function settlementSnapshot(session: TradeSession): string {
 export class TradeCoordinator {
   private readonly repository: CoordinatorSessionRepository;
   private readonly effects: CoordinatorEffectPort;
-  private readonly now: () => number;
+  private readonly now: NonRegressingUnixClock;
   private readonly runSessionExclusive: RunCoordinatorSessionExclusive;
   private readonly runAdvanceExclusive: RunCoordinatorSessionExclusive;
   private readonly profileAction: ((profile: CoordinatorActionProfile) => void) | undefined;
@@ -416,7 +417,7 @@ export class TradeCoordinator {
   constructor(options: TradeCoordinatorOptions) {
     this.repository = options.repository;
     this.effects = options.effects;
-    this.now = options.now ?? (() => Math.floor(Date.now() / 1_000));
+    this.now = nonRegressingUnixClock(options.now);
     this.runSessionExclusive =
       options.runSessionExclusive ?? createSessionExclusiveRunner();
     this.runAdvanceExclusive = options.runAdvanceExclusive ?? createSessionExclusiveRunner();
@@ -453,7 +454,7 @@ export class TradeCoordinator {
       sessionId,
       async (): Promise<InitialStep> => {
         const current = await this.requiredSession(sessionId);
-        const now = this.now();
+        const now = this.now(current.updatedAt);
         const action = nextCoordinatorAction(current, now);
         if (action.kind === "none") {
           return { kind: "complete", view: publicTradeView(current), session: current };
@@ -596,7 +597,7 @@ export class TradeCoordinator {
           let succeeded = false;
           let current: TradeSession | undefined;
           try {
-            const result = await this.effects.performExternal({ action: effectAction, session: snapshot, now: this.now(),
+            const result = await this.effects.performExternal({ action: effectAction, session: snapshot, now: this.now(snapshot.updatedAt),
               revision: snapshot.revision, fingerprint: await externalFingerprint(effectAction, snapshot) });
             current = await this.runSessionExclusive(session.sessionId, async () => {
               const current = await this.requiredSession(session.sessionId);

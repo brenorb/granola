@@ -11,6 +11,7 @@ import {
   type Wallet
 } from "@cashu/cashu-ts";
 import { describe, expect, it, vi } from "vitest";
+import { nonRegressingUnixClock } from "../core/clock.js";
 import { mintTestProof, mintPublicKeys } from "../../tests/helpers/mint-proofs.js";
 
 import type { WalletPocket } from "../core/wallet.js";
@@ -353,6 +354,31 @@ describe("CashuTradeClient durable outgoing locks", () => {
 });
 
 describe("incoming lock validation and settlement", () => {
+  it.each(["claim", "outgoing-lock"] as const)("does not reopen the %s submission window after wall-clock rollback", async kind => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const terms = expected(material.hash);
+    let wall = kind === "claim" ? 1400 : 1000;
+    let tick = 0;
+    const clock = nonRegressingUnixClock(() => wall, () => tick);
+    const client = new CashuTradeClient(h.dependencies, clock);
+    const artifact = kind === "claim" ? await client.prepareClaim({
+      token: "synthetic-encoded-lock", expected: terms, preimage: material.preimage,
+      settlementPrivateKey: "synthetic-key-handle", now: wall, claimCutoff: 1480
+    }) : await client.prepareOutgoingLock({ pocket: pocket(), expected: terms, now: wall });
+    tick = (1480 - wall) * 1000;
+    wall -= 3600;
+    // Use a valid Unix sample while simulating a large local rollback.
+    wall = Math.max(0, wall);
+    const complete = () => kind === "claim" ? client.completeClaim(artifact, "synthetic-key-handle", terms)
+      : client.completeOutgoingLock(artifact, terms);
+    await expect(complete()).rejects.toThrow("submission-cutoff-reached");
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+    vi.mocked(h.dependencies.recover).mockResolvedValue(kind === "claim"
+      ? { keep: h.claimed, send: [] } : { keep: h.change, send: h.locked });
+    await expect(complete()).resolves.toBeDefined();
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+  });
   it("redeems and observes an old inactive input keyset while rejecting new admission", async () => {
     const material = createHtlcMaterial();
     const h = harness(material.hash);
