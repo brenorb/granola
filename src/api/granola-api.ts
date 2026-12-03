@@ -1,3 +1,4 @@
+import { protectPublicMethods } from "../core/public-error.js";
 import type {
   CashuQuote,
   MintIssuanceCheckpoint,
@@ -33,7 +34,7 @@ const ALLOWED_TEST_MINTS = new Set([
 function allowedTestMint(mintUrl: string): string {
   const normalized = normalizeMintUrl(mintUrl);
   if (!ALLOWED_TEST_MINTS.has(normalized)) {
-    throw new Error(`Mint is not allowed in this test wallet: ${normalized}`);
+    throw new Error("Mint is not allowed in this test wallet");
   }
   return normalized;
 }
@@ -175,7 +176,14 @@ export class GranolaApi {
     private readonly quotes: QuoteRepository,
     private readonly cashu: CashuPort,
     private readonly createRef: () => string = () => crypto.randomUUID()
-  ) { this.imports = quotes.tokenImports(); }
+  ) {
+    this.imports = quotes.tokenImports();
+    protectPublicMethods<GranolaApi>(this, {
+      getState: true, inspectMint: true, inspectToken: true, requestMint: true, claimMint: true,
+      receiveToken: true, recoverTokenImports: true, createBackup: true, clearWallet: true,
+      createRecoveryBackup: true, getRecoveryStatus: true, restoreRecoveryBackup: true, resetProfile: true
+    });
+  }
 
   async getState(): Promise<GranolaState> {
     const [wallet, quotes] = await Promise.all([

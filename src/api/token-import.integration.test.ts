@@ -5,6 +5,7 @@ import { replaceProofs } from "../core/wallet.js";
 import { TokenImportRepository } from "../storage/token-import-repository.js";
 import { MemoryStorageDriver, WalletRepository } from "../storage/wallet-repository.js";
 import { GranolaApi, QuoteRepository } from "./granola-api.js";
+import { PublicOperationError } from "../core/public-error.js";
 
 const mintUrl = "https://testnut.cashu.space";
 const keysetId = "00deadbeefcafeee";
@@ -81,13 +82,14 @@ function setup(interruption?: Interruption) {
   };
   const api = (storage = driver) => new GranolaApi(new WalletRepository(storage), new QuoteRepository(storage),
     Object.assign(new CashuClient(), { wallet: async () => wallet, inspectToken: () => summary }));
-  return { driver, wallet, api, savedOutputs, setBadRestore: (value: typeof badRestore) => { badRestore = value; } };
+  return { driver, wallet, api, savedOutputs, didInterrupt: () => interrupted, setBadRestore: (value: typeof badRestore) => { badRestore = value; } };
 }
 
 describe("durable token imports", () => {
   it("recovers a lost mint response from a full backup after deleting the original profile", async () => {
     const h = setup("after mint");
-    await expect(h.api().receiveToken(token)).rejects.toThrow("lost mint response");
+    await expect(h.api().receiveToken(token)).rejects.toBeInstanceOf(PublicOperationError);
+    expect(h.didInterrupt()).toBe(true);
     const points = (await new TokenImportRepository(h.driver).pending())[0]!.prepared.preview.keepOutputs!.map(output => output.blindedMessage.B_);
     const backup = await h.api().createRecoveryBackup();
     await h.api().resetProfile(`RESET GRANOLA PROFILE ${backup.fingerprint.slice(0, 12)}`, backup);
@@ -104,7 +106,8 @@ describe("durable token imports", () => {
   it.each(["checkpoint", "before mint", "after mint", "local commit", "after commit"] as const)(
     "recovers exact outputs after an interruption at %s", async interruption => {
       const h = setup(interruption);
-      await expect(h.api().receiveToken(token)).rejects.toThrow(/Simulated/);
+      await expect(h.api().receiveToken(token)).rejects.toBeInstanceOf(PublicOperationError);
+      expect(h.didInterrupt()).toBe(true);
       if (interruption !== "after commit") expect((await h.api().getState()).wallet.balances).toEqual([]);
       if (interruption === "checkpoint") {
         expect(h.wallet.completeSwap).not.toHaveBeenCalled();
@@ -133,7 +136,8 @@ describe("durable token imports", () => {
 
   it.each(["partial", "duplicate", "wrong amount"] as const)("keeps a %s restore pending without resubmitting spent inputs", async bad => {
     const h = setup("after mint");
-    await expect(h.api().receiveToken(token)).rejects.toThrow("lost mint response");
+    await expect(h.api().receiveToken(token)).rejects.toBeInstanceOf(PublicOperationError);
+    expect(h.didInterrupt()).toBe(true);
     h.setBadRestore(bad);
     await expect(h.api().recoverTokenImports()).rejects.toThrow("still pending");
     expect((await h.api().getState()).wallet.balances).toEqual([]);
@@ -153,7 +157,8 @@ describe("durable token imports", () => {
 
   it("encrypts pending token/output material and prevents wallet clearing while it is needed", async () => {
     const h = setup("after mint");
-    await expect(h.api().receiveToken(token)).rejects.toThrow("lost mint response");
+    await expect(h.api().receiveToken(token)).rejects.toBeInstanceOf(PublicOperationError);
+    expect(h.didInterrupt()).toBe(true);
     const raw = await h.driver.get("granola-token-imports.data.granola.token-imports.v1");
     expect(JSON.stringify(raw).includes(token)).toBe(false);
     expect(raw).toHaveProperty("ciphertext");

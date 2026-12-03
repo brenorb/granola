@@ -1,3 +1,4 @@
+import { PublicOperationError, publicRelayFailure } from "../core/public-error.js";
 import { finalizeEvent, getPublicKey, verifyEvent } from "nostr-tools";
 
 import type { NostrEvent } from "../order/events.js";
@@ -137,7 +138,7 @@ export function normalizeDiscoveryRelays(values: readonly string[]): string[] {
     try {
       return normalizePublicRelay(value);
     } catch (error) {
-      throw new Error(`Discovery relay is invalid: ${error instanceof Error ? error.message : String(error)}`);
+      throw new PublicOperationError(error);
     }
   });
   if (new Set(relays).size !== relays.length) throw new Error("Discovery contains a duplicate relay");
@@ -292,7 +293,7 @@ export function assertInboxCapabilities(capabilities: InboxRelayCapabilities): v
 }
 
 function relayError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return publicRelayFailure(error);
 }
 
 export async function publishInboxList(
@@ -327,10 +328,11 @@ export async function publishInboxList(
         const attempt = async (connection: InboxRelaySession): Promise<Attempt> => {
           let receipt: InboxReceipt;
           try {
+            await connection.publish(eventSnapshot);
             receipt = {
               relay,
               ok: true,
-              message: await connection.publish(eventSnapshot)
+              message: "Relay acknowledged event"
             };
           } catch (error) {
             return {
@@ -457,12 +459,12 @@ export async function publishGiftWrap(
     const receipts = await Promise.all(relays.map(async (relay): Promise<InboxReceipt> => {
       try {
         await requireInboxRelay(relay, port);
-        const message = await port.publish(
+        await port.publish(
           relay,
           wrapperSnapshot,
           authHandler(relay, keySnapshot, now)
         );
-        return { relay, ok: true, message };
+        return { relay, ok: true, message: "Relay acknowledged event" };
       } catch (error) {
         return { relay, ok: false, message: relayError(error) };
       }

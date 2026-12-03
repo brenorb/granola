@@ -1,3 +1,4 @@
+import { protectPublicMethods } from "../core/public-error.js";
 import { verifyEvent } from "nostr-tools/pure";
 import { assertSupportedTradeUnits } from "../core/market.js";
 import { parseProjectionEvent } from "../order/events.js";
@@ -270,6 +271,9 @@ export class TradeApi {
     }
     this.now = options.now ?? (() => Math.floor(Date.now() / 1_000));
     this.sessionFactory = options.sessionFactory ?? defaultSessionFactory;
+    protectPublicMethods<TradeApi>(this, {
+      listTrades: true, getTrade: true, advanceTrade: true, takeOrder: true, acceptReserveProposal: true
+    });
   }
 
   async listTrades(): Promise<PublicTradeView[]> {

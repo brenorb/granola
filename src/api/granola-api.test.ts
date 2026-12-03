@@ -8,6 +8,7 @@ import {
   WalletRepository
 } from "../storage/wallet-repository.js";
 import { GranolaApi, QuoteRepository, type CashuPort } from "./granola-api.js";
+import { PublicOperationError, UNKNOWN_PUBLIC_ERROR } from "../core/public-error.js";
 
 function fakeCashu() {
   return {
@@ -44,6 +45,24 @@ const batch: WalletPocket = {
 };
 
 describe("Granola agent API", () => {
+  it("redacts a mint's error and its attached request data at the public SDK boundary", async () => {
+    const driver = new MemoryStorageDriver();
+    const cashu = fakeCashu();
+    const marker = "offline-bearer-error-sentinel";
+    const raw = Object.assign(new Error(marker, { cause: { request: marker } }), { requestBody: marker });
+    cashu.inspectMint.mockRejectedValue(raw);
+    cashu.inspectToken.mockImplementation(() => { throw raw; });
+    const api = new GranolaApi(new WalletRepository(driver), new QuoteRepository(driver), cashu);
+    await expect(api.inspectMint(quote.mintUrl)).rejects.toThrow(UNKNOWN_PUBLIC_ERROR);
+    expect(() => api.inspectToken("cashuBoffline-marker")).toThrow(UNKNOWN_PUBLIC_ERROR);
+    const error = await api.inspectMint(quote.mintUrl).catch(value => value as PublicOperationError);
+    expect(error).not.toBe(raw);
+    expect(JSON.stringify(error).includes(marker)).toBe(false);
+    expect(error).toBeInstanceOf(PublicOperationError);
+    expect(String((error as PublicOperationError).stack).includes(marker)).toBe(false);
+    expect("cause" in error).toBe(false);
+  });
+
   it("migrates private issuance quotes and removes raw quote identifiers", async () => {
     const driver = new MemoryStorageDriver();
     const stored = [{ ref: "local-ref", quote }];
@@ -212,7 +231,8 @@ describe("Granola agent API", () => {
       );
       const first = api();
       const { ref } = await first.requestMint({ mintUrl: quote.mintUrl, unit: quote.unit, amount: quote.amount });
-      await expect(first.claimMint(ref)).rejects.toBe(crash);
+      await expect(first.claimMint(ref)).rejects.toBeInstanceOf(PublicOperationError);
+      expect(interrupted).toBe(true);
 
       const reopened = api();
       const pending = await reopened.getState();

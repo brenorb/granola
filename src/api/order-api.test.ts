@@ -5,6 +5,7 @@ import { NostrOrderService, type OrderRelayPort } from "../order/service.js";
 import { OrderOutboxRepository } from "../storage/order-outbox.js";
 import type { StorageDriver } from "../storage/wallet-repository.js";
 import { OrderApi } from "./order-api.js";
+import { UNKNOWN_PUBLIC_ERROR } from "../core/public-error.js";
 
 const MAKER = "a".repeat(64);
 const ORDER_ID = "11111111-1111-4111-8111-111111111111";
@@ -112,6 +113,25 @@ const createInput = {
 };
 
 describe("OrderApi projections", () => {
+  it.each([true, false])("omits remote receipt detail from publication and pending SDK results (ack=%s)", async ok => {
+    const { api, relay } = harness();
+    const marker = "offline-receipt-private-sentinel";
+    vi.spyOn(relay, "publish").mockResolvedValue([{ relay: "wss://one.example", ok, message: marker }]);
+    const publication = await api.publishOrder(createInput);
+    expect(publication.receipts[0]!.message).toBe(ok ? "Relay acknowledged event" : "Relay did not acknowledge event");
+    expect(JSON.stringify(await api.getPendingOrderPublications()).includes(marker)).toBe(false);
+  });
+
+  it("redacts publication exceptions while keeping the exact signed retry artifact", async () => {
+    const { api, relay, signer } = harness();
+    vi.spyOn(relay, "publish").mockRejectedValueOnce(new Error("offline-publication-private-sentinel"));
+    await expect(api.publishOrder(createInput)).rejects.toThrow(UNKNOWN_PUBLIC_ERROR);
+    const pending = (await api.getPendingOrderPublications())[0]!;
+    const retried = await api.retryOrderPublication(pending.orderId);
+    expect(retried.projectionId).toBe(pending.projectionId);
+    expect(signer.count).toBe(1);
+  });
+
   it("reads the pending projection while looking up its maker authority", async () => {
     const { api, signer, outbox } = harness();
     const created = await api.publishOrder(createInput);

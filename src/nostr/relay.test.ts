@@ -43,6 +43,20 @@ class FakePool implements RelayPoolPort {
 }
 
 describe("relay client", () => {
+  it("never returns remote ACK or rejection strings in public receipts", async () => {
+    const marker = "offline-relay-private-sentinel";
+    const pool = new FakePool();
+    pool.ensureRelay = async url => ({ publish: async () => {
+      if (url.includes("two")) throw new Error(marker);
+      return marker;
+    } });
+    const client = new RelayClient({ pool, relays: ["wss://one.example", "wss://two.example"] });
+    const receipts = await client.publish(EVENT);
+    expect(receipts.map(receipt => receipt.ok)).toEqual([true, false]);
+    expect(JSON.stringify(receipts).includes(marker)).toBe(false);
+    client.dispose();
+  });
+
   it("bounds a publication even if its connection ignores the pool deadline", async () => {
     vi.useFakeTimers();
     const pool = new FakePool();
@@ -73,9 +87,9 @@ describe("relay client", () => {
     });
 
     await expect(client.publish(EVENT)).resolves.toEqual([
-      { relay: "wss://one.example", ok: true, message: "stored" },
-      { relay: "wss://two.example", ok: false, message: "blocked" },
-      { relay: "wss://three.example", ok: true, message: "stored" }
+      { relay: "wss://one.example", ok: true, message: "Relay acknowledged event" },
+      { relay: "wss://two.example", ok: false, message: "Relay did not acknowledge event" },
+      { relay: "wss://three.example", ok: true, message: "Relay acknowledged event" }
     ]);
   });
 

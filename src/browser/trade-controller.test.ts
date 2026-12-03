@@ -1,5 +1,6 @@
 import { getPublicKey } from "nostr-tools/pure";
 import { describe, expect, it, vi } from "vitest";
+import { PublicOperationError, UNKNOWN_PUBLIC_ERROR } from "../core/public-error.js";
 
 import type { TradeApi, TakeOrderInput } from "../api/trade-api.js";
 import type { NostrEvent } from "../order/events.js";
@@ -272,6 +273,15 @@ function setup(options: {
 }
 
 describe("BrowserTradeController", () => {
+  it("redacts untrusted maker callback messages before reporting them", async () => {
+    const onMakerError = vi.fn();
+    const { controller, subscriptions } = setup({ onMakerError });
+    await controller.enableMaker();
+    subscriptions[0]!.onError({ relay: "wss://inbox.example", kind: "event_callback", message: "offline-maker-private-sentinel" });
+    expect(onMakerError).toHaveBeenCalledExactlyOnceWith(UNKNOWN_PUBLIC_ERROR);
+    controller.stop();
+  });
+
   it("registers and keeps the maker order-key inbox open", async () => {
     const { controller, subscriptions } = setup();
     const result = await controller.enableMaker();
@@ -598,11 +608,12 @@ describe("BrowserTradeController", () => {
     expect(wait).toHaveBeenCalledWith(5_000);
   });
 
-  it("retries pending mint recovery without consuming a financial action", async () => {
+  it.each([false, true])("retries pending mint recovery across the public boundary (sanitized=%s)", async sanitized => {
     const { TradeRecoveryPendingError } = await import("../trade/model.js");
     const wait = vi.fn(async () => undefined);
     const { controller, api } = setup({ wait });
-    api.advanceTrade.mockRejectedValueOnce(new TradeRecoveryPendingError())
+    const pending = new TradeRecoveryPendingError();
+    api.advanceTrade.mockRejectedValueOnce(sanitized ? new PublicOperationError(pending) : pending)
       .mockResolvedValueOnce({ ...view(1), phase: "filled" });
     await expect(controller.runUntilSettled(sessionId)).resolves.toMatchObject({ finalPhase: "filled" });
     expect(wait).toHaveBeenCalledWith(5_000);

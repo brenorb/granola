@@ -1,3 +1,4 @@
+import { protectPublicMethods } from "../core/public-error.js";
 import { verifyEvent } from "nostr-tools/pure";
 
 import {
@@ -124,7 +125,8 @@ function publicPublication(publication: StagedOrderPublication): PublicOrderPubl
     makerPubkey: publication.projection.pubkey,
     projectionId: publication.projection.id,
     revision: publication.state.revision,
-    receipts: publication.receipts
+    receipts: publication.receipts.map(receipt => ({ relay: receipt.relay, ok: receipt.ok,
+      message: receipt.ok ? "Relay acknowledged event" : "Relay did not acknowledge event" }))
   };
 }
 
@@ -163,6 +165,13 @@ export class OrderApi {
     private readonly market: ExactMarket = TEST_MARKET
   ) {
     if (!outbox) throw new Error("Order API requires a durable projection outbox");
+    protectPublicMethods<OrderApi>(this, {
+      getMakerPublicKeys: true, getOrderBook: true, getPendingOrderPublications: true,
+      publishNextStage: true, loadAcknowledgedOrderPublication: true, clearAcknowledgedOrderPublication: true,
+      pruneCommittedOrderPublication: true, retryOrderPublication: true, publishOrder: true,
+      ensureReserveStaged: true, reserveOrder: true, ensureFillStaged: true, fillOrder: true,
+      ensureReleaseStaged: true, releaseOrder: true, cancelOrder: true, expireOrder: true
+    });
   }
 
   async getMakerPublicKeys(): Promise<string[]> {

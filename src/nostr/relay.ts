@@ -1,3 +1,4 @@
+import { publicRelayFailure } from "../core/public-error.js";
 import type { Filter } from "nostr-tools/filter";
 import { SimplePool } from "nostr-tools/pool";
 import { withDeadline } from "../core/deadline.js";
@@ -43,7 +44,7 @@ interface RelayClientOptions {
 }
 
 function relayError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return publicRelayFailure(error);
 }
 
 function uniqueEvents(events: NostrEvent[]): NostrEvent[] {
@@ -104,11 +105,11 @@ export class RelayClient {
   async publish(event: NostrEvent): Promise<RelayReceipt[]> {
     return Promise.all(this.relays.map(async (relay): Promise<RelayReceipt> => {
       try {
-        const message = await withDeadline(async () => {
+        await withDeadline(async () => {
           const connection = await this.pool.ensureRelay(relay, { connectionTimeout: this.maxWait });
           return connection.publish(event);
         }, this.maxWait, "Relay publication timed out");
-        return { relay, ok: true, message };
+        return { relay, ok: true, message: "Relay acknowledged event" };
       } catch (error) {
         return { relay, ok: false, message: relayError(error) };
       }

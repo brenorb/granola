@@ -2,6 +2,7 @@ import type {
   TakeOrderInput,
   TradeApi
 } from "../api/trade-api.js";
+import { PublicOperationError, publicErrorMessage } from "../core/public-error.js";
 import type { BrowserInboxPort } from "./trade-runtime.js";
 import type { MakerIdentity } from "../nostr/identity.js";
 import {
@@ -104,7 +105,7 @@ export interface BrowserTradeControllerOptions {
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return publicErrorMessage(error);
 }
 
 const PEER_WAIT_MESSAGES = new Set([
@@ -184,8 +185,8 @@ export class BrowserTradeController {
     this.onChange = options.onChange ?? (() => undefined);
     this.onRejectedProposal = options.onRejectedProposal;
     this.onMakerAccepted = options.onMakerAccepted ?? (() => undefined);
-    this.onError = options.onError ?? (() => undefined);
-    this.onMakerError = options.onMakerError ?? this.onError;
+    this.onError = message => options.onError?.(publicErrorMessage(message));
+    this.onMakerError = message => (options.onMakerError ?? this.onError)(publicErrorMessage(message));
     this.wait = options.wait ?? ((delayMs) =>
       new Promise((resolve) => globalThis.setTimeout(resolve, delayMs)));
     this.profileInboxWait = options.profileInboxWait;
@@ -239,7 +240,7 @@ export class BrowserTradeController {
     const existing = this.settlementRuns.get(sessionId);
     if (existing !== undefined) return existing;
     let run!: Promise<RunUntilSettledResult>;
-    run = this.driveUntilSettled(sessionId, reportError).finally(() => {
+    run = this.driveUntilSettled(sessionId, message => reportError(publicErrorMessage(message))).finally(() => {
       if (this.settlementRuns.get(sessionId) === run) {
         this.settlementRuns.delete(sessionId);
       }
@@ -293,7 +294,8 @@ export class BrowserTradeController {
         idlePolls = 0;
       } catch (error) {
         const recovering = ["waiting_base_refund", "waiting_quote_refund", "waiting_base_claim"].includes(current.phase);
-        if (!recovering && !(error instanceof TradeRecoveryPendingError) && !PEER_WAIT_MESSAGES.has(messageOf(error))) {
+        if (!recovering && !(error instanceof TradeRecoveryPendingError) &&
+          !(error instanceof PublicOperationError && error.code === "recovery_pending") && !PEER_WAIT_MESSAGES.has(messageOf(error))) {
           throw error;
         }
         idlePolls += 1;
@@ -629,7 +631,7 @@ export class BrowserTradeController {
   ): void {
     if (error.kind === "relay_start") return;
     if (error.kind !== "relay_closed") {
-      reportError(error.message);
+      reportError(publicErrorMessage(error.message));
       return;
     }
     this.reconnectSubscription(key, restart, reportError);

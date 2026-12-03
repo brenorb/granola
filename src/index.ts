@@ -1,6 +1,8 @@
 export { GranolaApi, QuoteRepository } from "./api/granola-api.js";
 export type { CashuPort, GranolaState, PublicQuote } from "./api/granola-api.js";
 export type { RecoveryBackup, RecoveryStatus } from "./storage/profile-recovery.js";
+export { PublicOperationError } from "./core/public-error.js";
+export type { PublicErrorCode } from "./core/public-error.js";
 
 export { OrderApi, TEST_MARKET } from "./api/order-api.js";
 export type {
@@ -33,7 +35,7 @@ export {
   fillOrder,
   releaseOrder,
   reserveOrder
-} from "./order/model.js";
+} from "./api/public-functions.js";
 export type {
   ExactMarket,
   ExecutionCondition,
@@ -48,10 +50,8 @@ export {
   ATOMIC_SWAP_BODY_SCHEMA,
   ATOMIC_SWAP_ERROR_CODES,
   ATOMIC_SWAP_MESSAGE_TYPES,
-  advanceAtomicSwapChoreography,
-  initialAtomicSwapChoreography,
-  validateAtomicSwapMessage
 } from "./trade/atomic-messages.js";
+export { advanceAtomicSwapChoreography, initialAtomicSwapChoreography, validateAtomicSwapMessage } from "./api/public-functions.js";
 export type {
   AtomicSwapBody,
   AtomicSwapChoreography,
@@ -60,7 +60,7 @@ export type {
   AtomicSwapMessageType
 } from "./trade/atomic-messages.js";
 
-export { canonicalJson, termsHash, transcriptHash } from "./trade/messages.js";
+export { canonicalJson, termsHash, transcriptHash } from "./api/public-functions.js";
 export type {
   GranolaTradeMessage,
   GranolaTradeTerms,
@@ -68,7 +68,7 @@ export type {
   WrappedTradeRumor
 } from "./trade/messages.js";
 
-export { createSettlementPlan, settlementAmounts } from "./trade/model.js";
+export { createSettlementPlan, settlementAmounts } from "./api/public-functions.js";
 export type { SettlementPlan, TradePhase } from "./trade/model.js";
 
 export { GRANOLA_PROTOCOL_VERSION } from "./sdk.js";

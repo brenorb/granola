@@ -35,6 +35,17 @@ operations. Their checks and mutations must exclude all competing store access;
 reset must invalidate existing connections. The built-in drivers implement this
 lifecycle boundary.
 
+Public SDK calls and the browser facade rebuild exceptions as
+`PublicOperationError` (`name: "GranolaError"`). Only exact approved static
+messages pass through; other text becomes a generic retry/recovery message.
+Original causes, stacks, request bodies and extra error fields are excluded.
+`code: "recovery_pending"` preserves a retryable recovery wait; other failures
+use `code: "operation_failed"`. Relay receipts expose acknowledgement status
+and fixed messages, with remote detail omitted. Browser status and activity
+errors apply the same containment policy. A typed exhaustive method map makes
+new SDK methods require explicit boundary review; new public validation text
+must be deliberately approved in the static message catalog.
+
 `TradeApi` requires a reservation reader and `runFundingExclusive`, supplied by
 the browser runtime from the same wallet operation lock. Admission excludes
 reserved proofs and checks exact NUT-07 states before estimating fees. A stale

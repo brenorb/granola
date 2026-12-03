@@ -40,6 +40,7 @@ import {
 } from "./ui/activity-log.js";
 import type { PublicTradeView } from "./trade/session.js";
 import type { RecoveryBackup } from "./storage/profile-recovery.js";
+import { protectPublicMethods, publicErrorMessage } from "./core/public-error.js";
 
 declare global {
   interface Window { granola: GranolaBrowserFacade; }
@@ -180,14 +181,14 @@ function tradeTrace(trade: PublicTradeView): void {
 }
 
 function report(message: string, error = false): void {
-  status.textContent = message;
+  status.textContent = error ? publicErrorMessage(message) : message;
   status.classList.toggle("error", error);
   status.classList.add("visible");
   window.setTimeout(() => status.classList.remove("visible"), 5000);
 }
 
 function messageOf(value: unknown): string {
-  return value instanceof Error ? value.message : String(value);
+  return publicErrorMessage(value);
 }
 
 async function refresh(state?: GranolaState): Promise<GranolaState> {
@@ -256,7 +257,7 @@ function tradeController(): Promise<BrowserTradeController> {
     onError: (message) => report(message, true),
     onMakerError: (message) => {
       trace("Nostr", "Maker inbox error", [
-        { label: "error", value: message }
+        { label: "error", value: publicErrorMessage(message) }
       ]);
       report(message, true);
     },
@@ -390,6 +391,14 @@ const granola: GranolaBrowserFacade = {
     (await tradeController()).runUntilSettled(sessionId),
   enableMaker: async () => (await tradeController()).enableMaker()
 };
+protectPublicMethods<GranolaBrowserFacade>(granola, {
+  getState: true, inspectMint: true, inspectToken: true, requestMint: true, claimMint: true,
+  receiveToken: true, recoverTokenImports: true, createBackup: true, createRecoveryBackup: true,
+  restoreRecoveryBackup: true, getRecoveryStatus: true, clearWallet: true, resetProfile: true,
+  getMakerPublicKeys: true, getOrderBook: true, publishOrder: true, getPendingOrderPublications: true,
+  retryOrderPublication: true, cancelOrder: true, listTrades: true, getTrade: true, takeOrder: true,
+  advanceTrade: true, runUntilSettled: true, enableMaker: true
+});
 window.granola = granola;
 
 if (!hasNativeWebLocks()) {
