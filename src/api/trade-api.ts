@@ -1,5 +1,5 @@
 import { nonRegressingUnixClock } from "../core/clock.js";
-import { assertAlignedMintClock, type MintClockSample } from "../cashu/mint-clock.js";
+import { assertAlignedMintClock, type MintClockPolicy, type MintClockSample } from "../cashu/mint-clock.js";
 import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import { protectPublicMethods } from "../core/public-error.js";
 import { verifyEvent } from "nostr-tools/pure";
@@ -53,7 +53,7 @@ export interface TradeOrderBookPort {
 
 export interface TradeMintPreflightPort {
   inspectTradeMint(mintUrl: string, unit: string): Promise<TradeMintPreflight>;
-  sampleMintClock(mintUrl: string): Promise<MintClockSample>;
+  sampleMintClock?(mintUrl: string): Promise<MintClockSample>;
 }
 
 export interface TradeWalletPort {
@@ -103,6 +103,7 @@ export interface TradeApiOptions {
   sessions: TradeStartRepository;
   market: ExactMarket;
   now?: () => number;
+  mintClockPolicy?: MintClockPolicy;
   sessionFactory?: TradeSessionFactoryPort;
   orderOutbox?: Pick<OrderOutboxPort, "list">;
 }
@@ -248,6 +249,7 @@ export class TradeApi {
   private readonly sessions: TradeStartRepository;
   private readonly market: ExactMarket;
   private readonly now: () => number;
+  private readonly mintClockPolicy: MintClockPolicy;
   private readonly sessionFactory: TradeSessionFactoryPort;
   private readonly orderOutbox: TradeApiOptions["orderOutbox"];
   private readonly reservations: TradeApiOptions["reservations"];
@@ -274,6 +276,7 @@ export class TradeApi {
       throw new Error("Trade API market must use canonical mint URLs");
     }
     this.now = nonRegressingUnixClock(options.now);
+    this.mintClockPolicy = options.mintClockPolicy ?? "local";
     this.sessionFactory = options.sessionFactory ?? defaultSessionFactory;
     protectPublicMethods<TradeApi>(this, {
       listTrades: true, getTrade: true, advanceTrade: true, takeOrder: true, acceptReserveProposal: true
@@ -384,8 +387,14 @@ export class TradeApi {
   }
 
   private async settlementClocks(market: SessionMarketSelection): Promise<TakerSessionInput["clocks"]> {
+    if (this.mintClockPolicy === "local") {
+      const localNow = this.currentTime();
+      return { localNow, baseMintNow: localNow, quoteMintNow: localNow };
+    }
+    const sample = this.cashu.sampleMintClock?.bind(this.cashu);
+    if (!sample) throw new Error("Mint does not report a valid NUT-06 server clock");
     const samples = new Map(await Promise.all([...new Set([market.baseMint, market.quoteMint])].map(async mint =>
-      [mint, await this.cashu.sampleMintClock(mint)] as const)));
+      [mint, await sample(mint)] as const)));
     const localNow = this.currentTime();
     return { localNow,
       baseMintNow: assertAlignedMintClock(samples.get(market.baseMint)!, market.baseMint, localNow),

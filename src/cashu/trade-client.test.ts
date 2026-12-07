@@ -164,7 +164,7 @@ function harness(hash: string, withUnselected = false) {
 
   let currentSnapshot = snapshot(locked);
   let currentTime = 1000;
-  const dependencies: CashuTradeDependencies = {
+  const dependencies: CashuTradeDependencies & { sampleMintClock: NonNullable<CashuTradeDependencies["sampleMintClock"]> } = {
     wallet: vi.fn(async () => wallet),
     inspectToken: vi.fn(() => ({ mintUrl, unit: "sat", amount: "11" })),
     encodeToken: vi.fn(() => "synthetic-encoded-lock"),
@@ -179,7 +179,7 @@ function harness(hash: string, withUnselected = false) {
     currentSnapshot = next;
   };
   return {
-    client: new CashuTradeClient(dependencies, () => currentTime),
+    client: new CashuTradeClient(dependencies, () => currentTime, "required"),
     setTime: (now: number) => { currentTime = now; },
     wallet,
     locked,
@@ -395,10 +395,44 @@ describe("CashuTradeClient durable outgoing locks", () => {
 });
 
 describe("incoming lock validation and settlement", () => {
+  it.each(["claim", "outgoing-lock", "refund"] as const)("submits a timely %s without optional mint-clock support by default", async kind => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const terms = expected(material.hash);
+    const artifact = kind === "claim" ? await h.client.prepareClaim({
+      token: "synthetic-encoded-lock", expected: terms, preimage: material.preimage,
+      settlementPrivateKey: "synthetic-key-handle", now: 1400, claimCutoff: 1480
+    }) : kind === "refund" ? await h.client.prepareRefund({ token: "synthetic-encoded-lock", expected: terms,
+      refundPrivateKey: "synthetic-refund-handle", locktime: 2200, now: 2261, expiryGrace: 60 })
+      : await h.client.prepareOutgoingLock({ pocket: pocket(), expected: terms, now: 1000 });
+    const { sampleMintClock: sample, ...dependencies } = h.dependencies;
+    const client = new CashuTradeClient(dependencies, () => kind === "refund" ? 2261 : kind === "claim" ? 1400 : 1000);
+    if (kind !== "outgoing-lock") vi.mocked(h.wallet.completeSwap).mockResolvedValue({ keep: h.claimed, send: [] });
+    const result = kind === "claim" ? client.completeClaim(artifact, "synthetic-key-handle", terms)
+      : kind === "refund" ? client.completeRefund(artifact, "synthetic-refund-handle", terms) : client.completeOutgoingLock(artifact, terms);
+    await expect(result).resolves.toBeDefined();
+    expect(sample).not.toHaveBeenCalled();
+    expect(h.wallet.completeSwap).toHaveBeenCalledOnce();
+  });
+
+  it("retains the local refund grace and fails closed when strict mode has no clock provider", async () => {
+    const material = createHtlcMaterial();
+    const h = harness(material.hash);
+    const terms = expected(material.hash);
+    const artifact = await h.client.prepareRefund({ token: "synthetic-encoded-lock", expected: terms,
+      refundPrivateKey: "synthetic-refund-handle", locktime: 2200, now: 2261, expiryGrace: 60 });
+    const { sampleMintClock: _sample, ...dependencies } = h.dependencies;
+    await expect(new CashuTradeClient(dependencies, () => 2260).completeRefund(artifact, "synthetic-refund-handle", terms))
+      .rejects.toThrow("refund-cutoff-not-reached");
+    await expect(new CashuTradeClient(dependencies, () => 2261, "required").completeRefund(artifact, "synthetic-refund-handle", terms))
+      .rejects.toThrow("valid NUT-06 server clock");
+    expect(h.wallet.completeSwap).not.toHaveBeenCalled();
+  });
+
   it("refreshes a shared scheduling clock from fresh mint evidence after an offline reset", async () => {
     const h = harness(createHtlcMaterial().hash);
     const clock = nonRegressingUnixClock(() => 1000, () => 0);
-    const client = new CashuTradeClient(h.dependencies, clock);
+    const client = new CashuTradeClient(h.dependencies, clock, "required");
     vi.mocked(h.dependencies.sampleMintClock).mockImplementation(mint => offlineMintClock(mint, 2261));
     expect(await client.refreshClock(mintUrl)).toBe(2262);
     expect(clock()).toBe(2262);
@@ -415,7 +449,7 @@ describe("incoming lock validation and settlement", () => {
       settlementPrivateKey: "synthetic-key-handle", now: 1400, claimCutoff: 1480
     }) : await h.client.prepareOutgoingLock({ pocket: pocket(), expected: terms, now: 1000 });
     vi.mocked(h.dependencies.sampleMintClock).mockImplementation(mint => offlineMintClock(mint, 1480));
-    const resumed = new CashuTradeClient(h.dependencies, () => 1000);
+    const resumed = new CashuTradeClient(h.dependencies, () => 1000, "required");
     const complete = () => kind === "claim" ? resumed.completeClaim(artifact, "synthetic-key-handle", terms)
       : resumed.completeOutgoingLock(artifact, terms);
     await expect(complete()).rejects.toThrow("submission-cutoff-reached");

@@ -3,6 +3,8 @@ import { normalizeMintUrl } from "../core/wallet.js";
 import { boundedMintRequest } from "./request.js";
 
 export const MINT_CLOCK_LIMITS = Object.freeze({ requestMs: 5000, freshnessMs: 5000, skewSeconds: 30 });
+/** Local mode assumes an accurate host clock; required mode also gates on mint time. */
+export type MintClockPolicy = "local" | "required";
 export interface MintClockSample {
   readonly mintUrl: string;
   readonly serverTime: number;

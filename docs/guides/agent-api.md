@@ -29,6 +29,14 @@ must be reloaded and recomputed. Custom persistent `StorageDriver` adapters must
 provide the same `coordinationKey` for connections to the same backing store;
 the built-in IndexedDB driver supplies it automatically. Browser writes require
 Web Locks, including when using the SDK directly.
+Default trade timing uses the non-regressing host clock. A correctly set host
+clock and sufficiently aligned mint clocks are operational assumptions; the
+optional NUT-06 `time` field is not required. Strict deployments may set
+`TradeApiOptions.mintClockPolicy = "required"` and pass `"required"` as the third
+CashuTradeClient constructor argument, or set `mintClockPolicy` once on the
+browser runtime. Strict mode retains the five-second sample limits and
+30-second drift bound. Both modes enforce claim cutoffs, order expiry, refund
+grace and exact-output recovery.
 Custom atomic storage adapters must also provide committed `entries()` snapshots
 and exclusive `setManyIf`, `deleteManyIf` and `resetDatabase` maintenance
 operations. Their checks and mutations must exclude all competing store access;

@@ -400,11 +400,25 @@ function options(overrides: Partial<TradeApiOptions> = {}): {
 }
 
 describe("trade start API", () => {
+  it.each(["maker", "taker"] as const)("admits a %s without an optional mint-clock provider by default", async role => {
+    const mintPort = new MintPort();
+    const factories = { createMaker: vi.fn(factory().createMaker), createTaker: vi.fn(factory().createTaker) };
+    const fixture = options({ cashu: { inspectTradeMint: mintPort.inspectTradeMint.bind(mintPort) }, sessionFactory: factories,
+      wallets: { load: async () => role === "maker" ? wallet(baseMint, "sat", "1000") : wallet(quoteMint, "usd", "20") } });
+    if (role === "maker") await fixture.api.acceptReserveProposal(await proposal());
+    else await fixture.api.takeOrder({ requestId, address: order().address, expectedProjectionId: order().eventId,
+      expectedRevision: "0", fillBaseAmount: "1000" });
+    expect(fixture.sessions.values.size).toBe(1);
+    const call = role === "maker" ? factories.createMaker.mock.calls[0]![0] : factories.createTaker.mock.calls[0]![0];
+    expect(call.clocks).toEqual({ localNow: now, baseMintNow: now, quoteMintNow: now });
+    expect(mintPort.sampleMintClock).not.toHaveBeenCalled();
+  });
+
   it.each(["maker", "taker"] as const)("uses independently sampled clocks when admitting a %s session", async role => {
     const mintPort = new MintPort();
     mintPort.sampleMintClock.mockImplementation(mint => offlineMintClock(mint, mint === baseMint ? now + 10 : now - 5));
     const factories = { createMaker: vi.fn(factory().createMaker), createTaker: vi.fn(factory().createTaker) };
-    const fixture = options({ cashu: mintPort, sessionFactory: factories,
+    const fixture = options({ mintClockPolicy: "required", cashu: mintPort, sessionFactory: factories,
       wallets: { load: async () => role === "maker" ? wallet(baseMint, "sat", "1000") : wallet(quoteMint, "usd", "20") } });
     if (role === "maker") await fixture.api.acceptReserveProposal(await proposal());
     else await fixture.api.takeOrder({ requestId, address: order().address, expectedProjectionId: order().eventId,
@@ -428,7 +442,7 @@ describe("trade start API", () => {
         if (scenario === "stale") tick = 5001;
         return scenario === "copy" ? { ...sample } : sample;
       });
-      const fixture = options({ cashu: mintPort,
+      const fixture = options({ mintClockPolicy: "required", cashu: mintPort,
         wallets: { load: async () => role === "maker" ? wallet(baseMint, "sat", "1000") : wallet(quoteMint, "usd", "20") } });
       const start = role === "maker" ? fixture.api.acceptReserveProposal(await proposal())
         : fixture.api.takeOrder({ requestId, address: order().address, expectedProjectionId: order().eventId,
@@ -440,7 +454,7 @@ describe("trade start API", () => {
   });
 
   it("resumes an admitted request without requiring clock availability again", async () => {
-    const fixture = options();
+    const fixture = options({ mintClockPolicy: "required" });
     const input = { requestId, address: order().address, expectedProjectionId: order().eventId,
       expectedRevision: "0", fillBaseAmount: "1000" };
     const first = await fixture.api.takeOrder(input);
@@ -459,7 +473,7 @@ describe("trade start API", () => {
     const mints = new MintPort();
     mints.inspectTradeMint.mockImplementation(async (mintUrl, unit) => ({ mintUrl, unit,
       keysetId: unit === "sat" ? baseKeyset : quoteKeyset, inputFeePpk: 0, supportsDleq: true }));
-    const fixture = options({ orders: books, cashu: mints, market: sharedMarket,
+    const fixture = options({ mintClockPolicy: "required", orders: books, cashu: mints, market: sharedMarket,
       wallets: { load: async () => wallet(baseMint, "usd", "20") } });
     const view = await fixture.api.takeOrder({ requestId, address: order().address, expectedProjectionId: order().eventId,
       expectedRevision: "0", fillBaseAmount: "1000" });

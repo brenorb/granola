@@ -3,6 +3,7 @@ export type { CashuPort, GranolaState, PublicQuote } from "./api/granola-api.js"
 export type { RecoveryBackup, RecoveryStatus } from "./storage/profile-recovery.js";
 export { PublicOperationError } from "./core/public-error.js";
 export type { PublicErrorCode } from "./core/public-error.js";
+export type { MintClockPolicy } from "./cashu/mint-clock.js";
 
 export { OrderApi, TEST_MARKET } from "./api/order-api.js";
 export type {

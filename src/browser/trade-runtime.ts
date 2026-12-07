@@ -92,6 +92,7 @@ export async function probeTradeInboxRelay(
 }
 
 export interface CreateBrowserTradeRuntimeInput {
+  mintClockPolicy?: import("../cashu/mint-clock.js").MintClockPolicy;
   profile: string;
   driver: StorageDriver;
   wallet: WalletRepository;
@@ -173,7 +174,7 @@ export async function createBrowserTradeRuntime(
     orderOutbox: input.orderOutbox,
     orderReader: input.orderService,
     nostr: transport,
-    cashu: input.cashuTrade ?? new CashuTradeClient(undefined, now),
+    cashu: input.cashuTrade ?? new CashuTradeClient(undefined, now, input.mintClockPolicy),
     wallet: input.wallet,
     reservations,
     makerIdentity: input.makerIdentity,
@@ -248,6 +249,7 @@ export async function createBrowserTradeRuntime(
       spendability: cashu,
       sessions,
       market: TEST_MARKET,
+      mintClockPolicy: input.mintClockPolicy ?? "local",
       now
     }),
     onRejectedProposal,

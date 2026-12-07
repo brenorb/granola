@@ -17,21 +17,31 @@ interpretation, scalar validity, independent key identities and local participan
 HTLC key bindings. A plan change is accepted only while committing the exact
 reserve acceptance, and must pass the saved timing authorization again.
 
-Lock/claim completion samples fresh NUT-06 time after wallet loading and
-exact-output restoration, immediately before the SDK submission call. It checks
-the mint interval's upper bound and the non-regressing local clock against the
-chosen cutoff. Refund submission requires the mint interval's lower bound to
-exceed locktime plus 60 seconds, even if the local clock is fast. Missing, stale,
-copied or wrong-origin samples cannot authorize a new submission. A claim's
+By default, lock/claim completion checks the non-regressing local clock after
+wallet loading and exact-output restoration, immediately before SDK submission.
+Refund submission requires local time to exceed locktime plus 60 seconds.
+This assumes an accurate host clock and sufficiently aligned mint clocks; a
+monotonic clock prevents rollback during a run but cannot independently repair
+an incorrect wall clock after the browser was closed. NUT-06 `time` is optional.
+A claim's
 chosen cutoff is part of its immutable prepared artifact and commitment. A lost
 response can still restore accepted outputs after the cutoff; it cannot submit
 a new late claim or lock. Refund submission likewise checks current eligibility.
 
-Coordinator waits and inbox polls refresh the scheduling epoch from participating
-mints outside the session lock, including after an offline wall-clock reset. A
-60-second elapsed-time cache bounds this scheduling work; it never authorizes a
-financial submission. Incoming-message validation and commitment force a fresh
-probe and wait if no verified clock is available. Expired pending messages enter
+Deployments can explicitly select `mintClockPolicy: "required"` on TradeApi and
+`"required"` as CashuTradeClient's third constructor argument (or set the policy
+once on the browser runtime). That policy samples each
+mint at admission and immediately before financial submission. It applies the
+existing five-second freshness/request and 30-second drift bounds. Lock/claim
+uses the conservative upper bound and refund uses the lower bound. Missing,
+stale, copied or wrong-origin samples then fail closed. These thresholds are
+deployment policy, not protocol requirements.
+
+Coordinator waits and inbox polls refresh scheduling outside the session lock.
+In required mode, fresh mint time can repair an offline wall-clock reset; a
+60-second elapsed-time cache bounds scheduling work and never authorizes a
+financial submission. Incoming-message validation and commitment refresh the
+configured clock and recheck expiry. Expired pending messages enter
 recovery, and elapsed time is checked again after asynchronous choreography
 validation. Custom coordinator effects must provide the clock-refresh port.
 

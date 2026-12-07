@@ -49,20 +49,23 @@ base occupies the short-lock taker-payment slot. Cashu validation binds the
 exact accepted deadline without inferring the protocol slot from the market
 asset name.
 
-For the testnet demonstration, after confirming each participating mint clock is within 30 seconds of local time, use:
+For the testnet demonstration, assuming the host and participating mint clocks are sufficiently aligned, use:
 
-- `anchor = max(local clock, participating mint clocks)`;
+- `anchor = local clock` by default, or `max(local clock, participating mint clocks)` under the explicit strict clock policy;
 - `T_short = anchor + 10 minutes`;
 - maker claim cutoff `= T_short - 120 seconds`;
 - `T_long = anchor + 20 minutes`;
 - taker claim cutoff `= T_long - 120 seconds`;
 - reservation expiry at `anchor + 30 minutes` and no later than order expiry;
-- refund attempts only after the relevant mint confirms expiry plus 60 seconds.
+- refund attempts only after expiry plus 60 seconds under the configured clock policy; the mint still enforces actual refund eligibility.
 
-Admission samples the optional server `time` field from a fresh
+The default policy relies on the non-regressing host clock and does not require
+the optional server `time` field. Deployments can opt into
+`mintClockPolicy: "required"` on TradeApi and `"required"` as CashuTradeClient's
+third constructor argument, consistently for admission and Cashu submission.
+That policy samples the server `time` field from a fresh
 [NUT-06 `/v1/info` response](https://github.com/cashubtc/nuts/blob/main/06.md)
-for every distinct mint. This settlement profile requires that field even though
-NUT-06 makes it optional. Missing/invalid time, a request interval over five
+for every distinct mint. Missing/invalid time, a request interval over five
 seconds, evidence older than five seconds, or a complete uncertainty interval
 outside the 30-second drift bound rejects new admission. The interval includes
 integer-second quantization, the request/body-read duration and elapsed time

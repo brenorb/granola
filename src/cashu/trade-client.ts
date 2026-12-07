@@ -1,6 +1,6 @@
 import { nonRegressingUnixClock, type NonRegressingUnixClock } from "../core/clock.js";
 import { POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS, boundedJsonBytes } from "../core/resource-limits.js";
-import { mintClockBounds, type MintClockSample } from "./mint-clock.js";
+import { mintClockBounds, type MintClockPolicy, type MintClockSample } from "./mint-clock.js";
 import {
   Amount,
   OutputData,
@@ -57,7 +57,7 @@ export interface CashuTradeDependencies {
   snapshot(wallet: Wallet, proofs: Proof[]): Promise<TradeMintSnapshot>;
   commitment(value: string): Promise<string>;
   recover(wallet: Wallet, preview: SwapPreview): Promise<SendResponse | undefined>;
-  sampleMintClock(mintUrl: string): Promise<MintClockSample>;
+  sampleMintClock?(mintUrl: string): Promise<MintClockSample>;
   waitForSpent?(wallet: Wallet, proofs: Proof[]): Promise<void>;
 }
 
@@ -324,30 +324,37 @@ export class CashuTradeClient {
   private readonly now: NonRegressingUnixClock;
   constructor(
     private readonly dependencies: CashuTradeDependencies = defaultDependencies(),
-    now?: () => number
+    now?: () => number,
+    private readonly mintClockPolicy: MintClockPolicy = "local"
   ) { this.now = nonRegressingUnixClock(now); }
 
-  /** Refresh an idle recovery actor from the mint's clock, including after an offline wall-clock reset. */
+  /** Refresh scheduling under the configured clock policy, outside session locks. */
   async refreshClock(mintUrl: string): Promise<number> {
-    const bounds = mintClockBounds(await this.dependencies.sampleMintClock(mintUrl), mintUrl);
+    if (this.mintClockPolicy === "local") return this.now();
+    const bounds = mintClockBounds(await this.sampleClock(mintUrl), mintUrl);
     this.now(bounds.latest);
     return bounds.latest;
   }
 
   private async assertSubmissionTime(artifact: PreparedTradeOperation): Promise<void> {
-    const sample = await this.dependencies.sampleMintClock(artifact.mintUrl);
-    const bounds = mintClockBounds(sample, artifact.mintUrl);
-    const now = this.now(bounds.latest);
+    const bounds = this.mintClockPolicy === "required"
+      ? mintClockBounds(await this.sampleClock(artifact.mintUrl), artifact.mintUrl) : undefined;
+    const now = bounds ? this.now(bounds.latest) : this.now();
     assertTrade(Number.isSafeInteger(now) && now >= 0, "submission-clock");
     const expected = artifact.expected;
     if (artifact.kind === "refund") {
-      // The mint evaluates expiry: a fast local clock cannot authorize an early refund.
-      assertTrade(bounds.earliest > expected.locktime + 60, "refund-cutoff-not-reached");
+      // Strict mode uses the mint's lower bound; local mode relies on host time.
+      assertTrade((bounds?.earliest ?? now) > expected.locktime + 60, "refund-cutoff-not-reached");
     } else {
       const cutoff = artifact.kind === "outgoing-lock"
         ? expected.deadlines.short - 120 : expected.locktime - 120;
       assertTrade(now < Math.min(cutoff, artifact.submissionCutoff ?? cutoff), "submission-cutoff-reached");
     }
+  }
+
+  private sampleClock(mintUrl: string): Promise<MintClockSample> {
+    if (!this.dependencies.sampleMintClock) throw new Error("Mint does not report a valid NUT-06 server clock");
+    return this.dependencies.sampleMintClock(mintUrl);
   }
 
   async prepareOutgoingLock(input: {
