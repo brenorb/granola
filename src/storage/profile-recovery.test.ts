@@ -57,6 +57,26 @@ async function profile() {
 }
 
 describe("full profile recovery", () => {
+  it("preserves divergent plaintext and ciphertext through load, backup and reset attempts", async () => {
+    const raw = new MemoryStorageDriver();
+    const wallet = new WalletRepository(raw);
+    const state = (marker: string) => addProofs(createEmptyWallet(), { mintUrl, unit: "sat",
+      proofs: [{ amount: "1", id: keysetId, secret: marker, C: "offline-signature" }] });
+    const encryptedState = state("synthetic-encrypted-credit");
+    const legacyState = state("synthetic-legacy-credit");
+    await wallet.save(encryptedState);
+    await raw.set("granola.wallet.v1", legacyState);
+    const recovery = new ProfileRecoveryRepository(raw);
+    for (const operation of [() => wallet.load(), () => wallet.save(legacyState), () => recovery.status(),
+      () => recovery.createBackup(), () => recovery.clearWallet("DELETE TEST WALLET"),
+      () => recovery.reset("RESET GRANOLA PROFILE")]) {
+      await expect(operation()).rejects.toThrow("migration conflict");
+      expect(await raw.get("granola.wallet.v1")).toEqual(legacyState);
+      expect(await new EncryptedStorageDriver(raw, "granola-wallet").get("granola.wallet.v1")).toEqual(encryptedState);
+      expect(raw.invalidationSignal.aborted).toBe(false);
+    }
+  });
+
   it("restores private keys, exact funding outputs, request bindings, wallet and reservations into an empty encrypted profile", async () => {
     const source = await profile();
     const backup = await source.recovery.createBackup();

@@ -149,6 +149,54 @@ describe("wallet repository", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("compares and deletes legacy JSON in one transaction and waits for commit", async () => {
+    const transactions: Array<{ oncomplete?: (() => void) | undefined; onabort?: () => void; error?: Error }> = [];
+    let stored: unknown = { credit: "new" };
+    const remove = vi.fn(() => ({}));
+    const database = {
+      close: vi.fn(),
+      transaction: vi.fn(() => {
+        const transaction = { oncomplete: undefined as (() => void) | undefined, objectStore: () => ({
+          get: () => {
+            const request = { result: stored, onsuccess: () => {} };
+            queueMicrotask(() => request.onsuccess());
+            return request;
+          }, delete: remove
+        }) };
+        transactions.push(transaction);
+        return transaction;
+      })
+    };
+    const request = { result: database, onsuccess: () => {} };
+    vi.stubGlobal("indexedDB", { open: () => {
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    } });
+    try {
+      const driver = new IndexedDbStorageDriver("conditional-cleanup");
+      const conflict = driver.deleteIfUnchanged("legacy", { credit: "old" });
+      await vi.waitFor(() => expect(transactions).toHaveLength(1));
+      expect(remove).not.toHaveBeenCalled();
+      transactions[0]!.oncomplete?.();
+      expect(await conflict).toBe(false);
+
+      stored = { credit: "old", optional: undefined };
+      let settled = false;
+      const cleanup = driver.deleteIfUnchanged("legacy", { credit: "old" }).then(result => { settled = true; return result; });
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("legacy"));
+      expect(settled).toBe(false);
+      transactions[1]!.oncomplete?.();
+      expect(await cleanup).toBe(true);
+      expect(database.transaction).toHaveBeenLastCalledWith("private-wallet", "readwrite", { durability: "strict" });
+
+      const aborted = expect(driver.deleteIfUnchanged("legacy", { credit: "old" })).rejects.toThrow("cleanup aborted");
+      await vi.waitFor(() => expect(transactions).toHaveLength(3));
+      transactions[2]!.error = new Error("cleanup aborted");
+      transactions[2]!.onabort?.();
+      await aborted;
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("shares an open connection, waits for commit and closes on cross-tab invalidation", async () => {
     const transactions: Array<{ oncomplete?: (() => void) | undefined; onabort?: () => void; error?: Error }> = [];
     const database = {
@@ -181,7 +229,7 @@ describe("wallet repository", () => {
       await expect(first).resolves.toBe("stored");
       await expect(second).rejects.toThrow(/commit aborted/);
       expect(open).toHaveBeenCalledTimes(1);
-      expect(open).toHaveBeenCalledWith("test-profile", 2);
+      expect(open).toHaveBeenCalledWith("test-profile", 3);
       expect(database.close).not.toHaveBeenCalled();
       database.onversionchange();
       await Promise.resolve();
@@ -207,7 +255,7 @@ describe("wallet repository", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("upgrades old tabs without deleting records and rejects a v1 rollback", async () => {
+  it.each([1, 2])("upgrades v%s tabs without deleting records and rejects a rollback", async oldVersion => {
     type Request = {
       result?: FakeDatabase;
       error?: DOMException;
@@ -237,7 +285,7 @@ describe("wallet repository", () => {
     };
 
     const record: { version: number; connections: Set<FakeDatabase>; data: Map<string, unknown> } = {
-      version: 1,
+      version: oldVersion,
       connections: new Set(),
       data: new Map([["kept", "legacy-record"]])
     };
@@ -300,7 +348,7 @@ describe("wallet repository", () => {
     });
     vi.stubGlobal("indexedDB", { open });
     try {
-      const oldRequest = open("cutover-profile", 1);
+      const oldRequest = open("cutover-profile", oldVersion);
       let oldDatabase: FakeDatabase | undefined;
       const oldInvalidated = vi.fn(() => {
         oldDatabase?.close();
@@ -315,9 +363,9 @@ describe("wallet repository", () => {
       const upgraded = new IndexedDbStorageDriver("cutover-profile");
       expect(await upgraded.get("kept")).toBe("legacy-record");
       expect(oldInvalidated).toHaveBeenCalledTimes(1);
-      expect(record.version).toBe(2);
+      expect(record.version).toBe(3);
 
-      const rollback = open("cutover-profile", 1);
+      const rollback = open("cutover-profile", oldVersion);
       const rollbackError = new Promise<DOMException>((resolve) => {
         rollback.onerror = () => resolve(rollback.error!);
       });

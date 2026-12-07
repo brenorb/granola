@@ -33,6 +33,13 @@ recovery instead of being silently normalized or counted toward the balance.
   the durable encrypted copy before removing the old record and retries
   interrupted cleanup. This protects stored plaintext records; trusted-origin
   code can still access the profile, and deleting site data destroys its keys.
+- IndexedDB version 3 closes incompatible version 1/2 tabs before migration and
+  refuses older clients reopening the same profile. Reload old tabs to upgrade;
+  rolling back application code does not downgrade the wallet database. Cleanup
+  compares and deletes plaintext in one transaction. If plaintext and ciphertext
+  differ, operations, backups and erasure stop while both copies remain intact.
+  Preserve that profile for recovery; automatically combining proofs can revive
+  spent inputs.
 - Funding and token imports persist exact output preparation before spending or
   issuance. Imports commit wallet credit and completion receipts atomically,
   and reload attempts saved pending imports. Recovery requires intact profile

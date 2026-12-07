@@ -7,6 +7,7 @@ import { MakerIdentity } from "../nostr/identity.js";
 import { requiresFrozenRecovery } from "../trade/session.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
 import { withStorageLock } from "./mutation-lock.js";
+import { samePrivateValue } from "./private-migration.js";
 import { OrderOutboxRepository } from "./order-outbox.js";
 import { ProofReservationRepository } from "./proof-reservation-repository.js";
 import { TokenImportRepository } from "./token-import-repository.js";
@@ -74,7 +75,11 @@ async function decodeSnapshot(raw: readonly StorageEntry[]): Promise<StorageEntr
   for (const key of LOGICAL_KEYS.slice().sort()) {
     const namespace = PRIVATE_STORES[key];
     const encrypted = namespace ? await new EncryptedStorageDriver(snapshot, namespace).get(key) : undefined;
-    const value = encrypted ?? await snapshot.get(key);
+    const plaintext = await snapshot.get(key);
+    if (encrypted !== undefined && encrypted !== null && plaintext !== undefined && !samePrivateValue(encrypted, plaintext)) {
+      throw new Error("Private storage migration conflict; preserve this profile");
+    }
+    const value = encrypted ?? plaintext;
     if (value !== undefined && value !== null) entries.push([key, JSON.parse(JSON.stringify(value))]);
   }
   assertEntries(entries);

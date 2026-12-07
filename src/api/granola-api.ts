@@ -175,7 +175,6 @@ export class QuoteRepository {
       const refs = new Set(current.map(item => item.ref));
       assertQuoteAdmission(current, quotes.filter(item => !refs.has(item.ref)));
       await this.encrypted.set(QUOTE_KEY, quotes);
-      await this.driver.delete(QUOTE_KEY);
     });
   }
 
@@ -191,7 +190,6 @@ export class QuoteRepository {
       const refs = new Set(current.map(item => item.ref));
       assertQuoteAdmission(current, quotes.filter(item => !refs.has(item.ref)));
       await wallet.saveAlongside(state, this.driver, await this.encrypted.prepareSet(QUOTE_KEY, quotes));
-      await this.driver.delete(QUOTE_KEY);
     });
   }
 

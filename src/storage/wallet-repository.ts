@@ -2,7 +2,7 @@ import { assertWalletState, createEmptyWallet, type WalletState } from "../core/
 import { canonicalJson } from "../core/canonical-json.js";
 import { withStorageLock } from "./mutation-lock.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
-import { loadPrivateValue } from "./private-migration.js";
+import { loadPrivateValue, samePrivateValue } from "./private-migration.js";
 
 const WALLET_KEY = "granola.wallet.v1";
 
@@ -13,6 +13,8 @@ export interface StorageDriver {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Atomically remove an absent or matching JSON value; preserve divergent data. */
+  deleteIfUnchanged?(key: string, expected: unknown): Promise<boolean>;
 }
 
 export type StorageEntry = readonly [key: string, value: unknown];
@@ -117,6 +119,15 @@ export class MemoryStorageDriver implements AtomicStorageDriver {
     return this.access(async () => structuredClone([...this.values.entries()]));
   }
 
+  async deleteIfUnchanged(key: string, expected: unknown): Promise<boolean> {
+    return withStorageLock(this, "lifecycle", async () => {
+      this.live();
+      if (this.values.has(key) && !samePrivateValue(this.values.get(key), expected)) return false;
+      this.values.delete(key);
+      return true;
+    });
+  }
+
   async deleteManyIf(keys: readonly string[], check: StorageCheck): Promise<void> {
     await withStorageLock(this, "lifecycle", async () => {
       this.live();
@@ -165,7 +176,8 @@ export class IndexedDbStorageDriver implements AtomicStorageDriver {
     this.invalidationSignal.throwIfAborted();
     return this.database ??= new Promise<IDBDatabase>((resolve, reject) => {
       let blocked = false;
-      const request = indexedDB.open(this.databaseName, 2);
+      // Fence plaintext writers before any encrypted-store migration starts.
+      const request = indexedDB.open(this.databaseName, 3);
       request.onupgradeneeded = () => {
         if (!request.result.objectStoreNames.contains(this.storeName)) {
           request.result.createObjectStore(this.storeName);
@@ -253,6 +265,20 @@ export class IndexedDbStorageDriver implements AtomicStorageDriver {
 
   async delete(key: string): Promise<void> {
     await this.request("readwrite", (store) => store.delete(key));
+  }
+
+  async deleteIfUnchanged(key: string, expected: unknown): Promise<boolean> {
+    return this.transact("readwrite", store => {
+      let removed = false;
+      const request = store.get(key);
+      request.onsuccess = () => {
+        if (request.result === undefined || samePrivateValue(request.result, expected)) {
+          store.delete(key);
+          removed = true;
+        }
+      };
+      return () => removed;
+    }, { durability: "strict" });
   }
 
   private entriesUnlocked(): Promise<StorageEntry[]> {

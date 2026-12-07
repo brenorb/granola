@@ -257,3 +257,17 @@ flag on the current check.
 Correction validation: 808 tests passed, three historical tests skipped;
 production build/typecheck and `git diff --check` passed. The currency correction
 does not change the currently implemented clock, DLEQ or retention policies.
+
+## Mixed-version migration correction — 2026-12-07
+
+An open version-2 client could write new plaintext after encrypted migration.
+The next load previously deleted that divergent record. Migration now uses a
+single readwrite transaction to compare the legacy JSON value with verified
+ciphertext before deleting it. A conflict preserves both records and blocks
+loads/writes, logical backups and erasure. Quote saves no longer repeat an
+unconditional legacy deletion. Custom legacy drivers must provide atomic cleanup.
+
+Database version 3 fences version-1/2 writers before migration: existing tabs
+receive versionchange and close; reopening older code fails with VersionError.
+Unit regressions cover divergent credits, a write racing cleanup, interrupted
+cleanup, backup/reset preservation, and upgrades from both old schema versions.
