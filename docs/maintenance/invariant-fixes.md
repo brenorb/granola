@@ -16,7 +16,7 @@ separate from the first policy-correction batch and remain unresolved.
 | I02 | Fixed | Refund waits yield without consuming the progress budget; mint failures retry. Controller and planner regressions. |
 | I03 | Fixed | Encrypted import preparation precedes mint submission and reserves its inputs across reload. Wallet-owned inputs are replaced in the atomic wallet/receipt commit; legacy credited self-imports can be repaired using their original token and receipt. Five interruption points, mixed inputs, legacy repair, allocation races and restore-integrity regressions. |
 | I04 | Fixed | New acceptances use the bounded 10/20/30-minute profile, original signed order expiry, and saved negotiation horizon. Wire and model regressions reject excessive or late deadlines. |
-| I05 | Fixed | Both admission roles independently sample each distinct mint's NUT-06 server time, including full request/quantization uncertainty in the 30-second drift check. Fresh, immutable, origin-bound evidence cannot be copied or restored as authorization. New SDK submissions check the mint's upper claim/lock bound or lower refund bound; exact-output recovery bypasses clock requests. Monotonic scheduling plus refreshes outside session locks handles rollback/offline resets. Incoming validation/commit forces a fresh epoch and rechecks expiry after awaits; missing clock providers fail closed. Prepared failures retain journals, force scheduling refresh and retry into recovery. Tests cover both roles/topologies, skew/stale/unsupported/mismatched clocks, offline waits, late submissions, early refunds, expiry during validation, missing providers and clock-independent restoration. Public probing found valid time on testnut.cashudevkit.org; testnut.cashu.space returned an HTTP error. Mint honesty and clock-endpoint availability remain explicit environmental assumptions. |
+| I05 | Policy corrected | Default admission/submission use monotonic host time without requiring optional NUT-06 time. Accurate host time and aligned mint clocks remain explicit assumptions. Strict mint sampling is opt-in at admission and execution; strict mode retains origin-bound evidence, five-second sample limits, drift validation and conservative claim/refund bounds. Both modes retain cutoff, expiry, refund and exact-output recovery guards. |
 | I06 | Fixed | Fresh clock checks after awaited restore and immediately before SDK swap submission; chosen claim cutoff is committed. Late lock/claim regressions prove zero submissions while accepted outputs still restore. |
 | I07 | Fixed | Recovery runtime and resumption do not await relay probes or subscriptions. Stalled/failed probe and subscription regressions. |
 | I08 | Fixed | Rejected startup promises clear; relay probes retry independently. Runtime retry regression. |
@@ -67,17 +67,19 @@ unchanged legacy histories do not block other recovery updates. Regressions cove
 100 effect polls, encrypted save/reload through multiple window rotations, legacy
 compaction, and rejection of retained-history/SPENT-evidence rewrites.
 
-New trade admission is capped at 128 retained sessions, eight unresolved sessions,
-and an 8 MiB charged profile budget. Each unresolved session is charged at least
-512 KiB to leave growth headroom; start bindings and framing also count. New
+New trade admission is capped at eight unresolved sessions and an 8 MiB charged
+active-work budget. Each unresolved session is charged at least
+512 KiB to leave growth headroom. Completed sessions and retained request bindings
+do not consume admission capacity and have no lifetime record-count ceiling. New
 sessions fit within 512 KiB and new transcript growth stops at 64 accepted tuples.
 Exact request/proposal retries bypass admission checks. Existing financial
 checkpoints and legacy larger histories remain writable for recovery; no journal
 or idempotency binding is silently evicted. These are admission ceilings, not a
 promise that old recovery material will be discarded to make an oversized profile
 fit. The full-profile backup/reset workflow remains the way to retire a retained
-profile. Regressions cover all three creation paths, headroom accounting, retained
-and active limits, exact retries and encrypted financial-recovery updates.
+profile when explicitly requested. Regressions cover all three creation paths,
+headroom accounting, active limits, admission beyond 128 completed sessions,
+exact retries and encrypted financial-recovery updates.
 
 New Cashu swap checkpoints retain selected inputs and exact new outputs without
 copying the unused wallet into `unselectedProofs`. The pinned SDK spends only
@@ -108,27 +110,30 @@ receipts may still authorize their offline stale-input repair. Regressions cover
 JSON/CBOR bounds, supported URI forms, exact large integers, zero mint/checkpoint
 work on refusal, and full-backup restoration of an older oversized checkpoint.
 
-Import-journal admission retains at most 512 records and eight pending imports.
+Import-journal admission limits pending imports to eight without a lifetime record ceiling.
 New token-plus-preparation records fit within 512 KiB, and each unresolved import
-charges at least that much against an 8 MiB store budget. Receipts remain durable
-for idempotency; new imports are refused before submission when capacity is full.
+charges at least that much against an 8 MiB active-work budget. Receipts remain durable
+for idempotency without consuming admission capacity; new imports are refused
+before submission when pending-work capacity is full.
 Exact retries and atomic credit of existing/legacy larger journals bypass new
-admission limits. Regressions cover record/pending/byte ceilings, retained receipts,
+admission limits. Regressions cover admission beyond 512 receipts, pending/byte ceilings, retained receipts,
 pending-slot release, oversized manifest refusal before mint submission, and
 unchanged legacy checkpoint recovery.
 
-Funding-quote admission is capped at 128 retained quotes, eight uncredited quotes,
-and an 8 MiB charged store budget with 512 KiB reserved per uncredited quote. The
+Funding-quote admission is capped at eight uncredited quotes
+and an 8 MiB active-work budget with 512 KiB reserved per uncredited quote.
+Completed quotes have no lifetime count ceiling and do not consume admission capacity. The
 API checks capacity before requesting an invoice; both repository insertion paths
 also check new records. New issuance preparations fit within 128 KiB before the
 checkpoint callback and mint submission. Existing quote updates and exact-output
 recovery remain writable, including legacy larger records. Tests cover pre-network
 refusal, both insertion paths, oversized new preparation and recovery at capacity.
 
-Order-key creation stops at 128 retained authorities before generating another
-key; existing signing/retry/explicit retirement and larger legacy stores still
-work. Public projection outboxes admit at most 128 retained orders and charge
-128 KiB per uncommitted entry against an 8 MiB budget. New signed entries fit in
+Order-key creation has no lifetime authority count ceiling; existing
+signing/retry/explicit retirement remains available. Public projection outboxes
+limit uncommitted work to 128 entries and charge
+128 KiB per uncommitted entry against an 8 MiB budget. Committed entries have no
+lifetime count ceiling and do not consume admission capacity. New signed entries fit in
 128 KiB, while existing exact artifacts, acknowledgements and successor updates
 remain writable. The repository owns a storage mutation lock in addition to its
 caller lock, so competing direct admissions cannot overrun the last slot. New
@@ -327,3 +332,15 @@ admit new work beyond 128 old sessions/publications/authorities, preserve exact
 retries and old signing authority, and retain unresolved-work byte/count limits
 and competing-admission serialization. Targeted trade/order validation: 66 tests
 passed, three historical tests skipped; typecheck passed.
+
+Final first-batch validation on source revision `eb55ece`: **823 tests passed,
+three historical tests skipped across 72 files**; production build/typecheck and
+`git diff --check` passed. All eight native Chrome migration scenarios passed
+again ([actual browser report](evidence/first-batch-migration.json)). The fresh
+live two-direction run under production CSP failed at first-wallet USD funding
+with the public error `Mint request timed out`; SAT funding succeeded and both
+mint capability endpoints responded HTTP 200. No swap or mint subscription
+notification was validated ([actual live report](evidence/first-batch-live.json)).
+The live failure's precise cause is not established by HTTP response status or a
+timeout alone. There is no release-readiness claim, push or merge. I13/I14 remain
+reopened for the later three reproduced findings outside this first batch.

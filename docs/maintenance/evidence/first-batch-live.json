@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "createdAt": "2026-12-07T05:13:27.832Z",
+  "origin": "http://127.0.0.1:5183/",
+  "mints": [
+    "https://testnut.cashu.space",
+    "https://testnut.cashudevkit.org"
+  ],
+  "requestedRuns": 2,
+  "runs": [],
+  "variants": [
+    {
+      "name": "single",
+      "origin": "http://127.0.0.1:5183/",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://localhost:4870 https://testnut.cashu.space https://testnut.cashudevkit.org wss://testnut.cashu.space wss://testnut.cashudevkit.org https://auth.nostr1.com https://nos.lol https://relay.primal.net https://offchain.pub wss://auth.nostr1.com wss://nos.lol wss://relay.primal.net wss://offchain.pub; object-src 'none'; base-uri 'self'; form-action 'self'",
+      "assets": [
+        "/assets/index-DzVMtH80.js"
+      ]
+    }
+  ],
+  "browserVersion": "157.0.8103.51",
+  "capabilities": [
+    {
+      "mint": "https://testnut.cashu.space",
+      "httpStatus": 200,
+      "version": "cdk-mintd/0.18.1",
+      "nut07": true,
+      "nut14": true,
+      "nut17": true
+    },
+    {
+      "mint": "https://testnut.cashudevkit.org",
+      "httpStatus": 200,
+      "version": "cdk-mintd/0.18.0",
+      "nut07": true,
+      "nut14": true,
+      "nut17": true
+    }
+  ],
+  "failure": {
+    "stage": "funding",
+    "errorClass": "Error",
+    "fundingSteps": [
+      {
+        "variant": "single",
+        "wallet": 0,
+        "unit": "sat",
+        "completed": true
+      },
+      {
+        "variant": "single",
+        "wallet": 0,
+        "unit": "usd",
+        "completed": false
+      }
+    ],
+    "mintRequests": [
+      {
+        "mint": "https://testnut.cashu.space",
+        "operation": "info",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashudevkit.org",
+        "operation": "info",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashu.space",
+        "operation": "keysets",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashu.space",
+        "operation": "info",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashu.space",
+        "operation": "keys",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashu.space",
+        "operation": "mint/quote/bolt11",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashu.space",
+        "operation": "mint/quote/bolt11",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashu.space",
+        "operation": "mint/quote/bolt11",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashu.space",
+        "operation": "mint/bolt11",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashudevkit.org",
+        "operation": "info",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashudevkit.org",
+        "operation": "keys",
+        "status": 200
+      },
+      {
+        "mint": "https://testnut.cashudevkit.org",
+        "operation": "keysets",
+        "status": 200
+      }
+    ],
+    "runnerLine": "100",
+    "reason": "unclassified",
+    "browserConnected": true,
+    "crashedPages": 0,
+    "closedPages": 0,
+    "wallets": [
+      {
+        "trades": [],
+        "errorCodes": [
+          "Mint request timed out"
+        ],
+        "funding": [
+          {
+            "unit": "sat",
+            "state": "ISSUED",
+            "walletCredit": "credited"
+          }
+        ],
+        "statusIsError": true
+      },
+      {
+        "trades": [],
+        "errorCodes": [],
+        "funding": [],
+        "statusIsError": false
+      }
+    ]
+  }
+}

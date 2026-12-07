@@ -1,0 +1,44 @@
+{
+  "test": "real-browser-wallet-migration",
+  "base": "efa0c86fc1a2a28532d80dd232f59eac4543e86d",
+  "head": "eb55ecef2c87844168b3f621b3de96a94a753056",
+  "sourceDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "productionCspUsed": true,
+  "externalNetworkBlocked": true,
+  "checks": [
+    {
+      "scenario": "old-profile-upgrade",
+      "status": "passed"
+    },
+    {
+      "scenario": "interrupted-identical-cleanup",
+      "status": "passed"
+    },
+    {
+      "scenario": "encrypted-cold-reload",
+      "status": "passed"
+    },
+    {
+      "scenario": "open-old-tab-cannot-credit",
+      "status": "passed"
+    },
+    {
+      "scenario": "reopened-old-client-refused",
+      "status": "passed"
+    },
+    {
+      "scenario": "divergent-credits-preserved-after-reload",
+      "status": "passed"
+    },
+    {
+      "scenario": "native-conditional-cleanup-preserves-new-write",
+      "status": "passed"
+    },
+    {
+      "scenario": "uncooperative-old-tab-blocks-upgrade-safely",
+      "status": "passed"
+    }
+  ],
+  "browserVersion": "157.0.8103.51",
+  "status": "passed"
+}

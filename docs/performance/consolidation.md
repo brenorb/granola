@@ -1,5 +1,25 @@
 # Performance decisions consolidated in main
 
+## Policy corrections awaiting merge — 2026-12-07
+
+The invariant-remediation branch preserves the three-message swap. Strict mint
+clock sampling is explicit opt-in; ordinary swaps use the monotonic host clock
+and do not require optional NUT-06 `time`. Correct host time and aligned mint
+clocks remain operational assumptions, including after an offline restart.
+
+Admission budgets count unresolved financial/publication work and new payloads.
+Completed trades, funding records, import receipts, request bindings, committed
+publications and order-authority keys have no lifetime operation-count quota.
+They remain durable; there is no automatic pruning or mandatory profile reset
+to continue normal use. Browser storage capacity is finite.
+
+The mixed-version migration data-loss fix remains in place. Audit closure was
+premature: custom-driver coordination and proof-identity findings are reopened,
+and the branch remains unmerged until fresh browser settlement and mint
+WebSocket checks pass. The [remediation ledger](../maintenance/invariant-fixes.md)
+records tested revisions and current evidence. These decisions supersede the
+earlier mandatory-clock and retained-record admission policies.
+
 ## Independent async work audit — 2026-12-03
 
 Reviewed all 55 tracked production TypeScript modules and overlapped independent

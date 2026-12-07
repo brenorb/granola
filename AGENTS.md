@@ -6,8 +6,8 @@
   `docs/performance/consolidation.md`.
 
 - Distinguish protocol requirements, deployment policy and environmental
-  assumptions. Default compatibility must accept optional mint metadata being
-  absent. Admission budgets count unresolved work; completed financial history
+  assumptions. Default compatibility accepts an absent optional NUT-06 `time`
+  field. Admission budgets count unresolved work; completed financial history
   and idempotency receipts remain durable without lifetime operation quotas.
 - Record validation against the tested revision and reopen findings when new
   evidence contradicts closure. Release readiness requires fresh real-browser
