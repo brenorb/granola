@@ -21,26 +21,27 @@ function prepared(index: number): PreparedTokenReceive {
 }
 
 describe("token import admission retention", () => {
-  it("retains every completion receipt at capacity while allowing exact retries and pending credit", async () => {
+  it("admits new imports beyond the former lifetime limit while retaining receipts and exact retries", async () => {
     const driver = new MemoryStorageDriver();
     const repository = new TokenImportRepository(driver);
-    const checkpoint = prepared(TOKEN_IMPORT_RETENTION.records);
-    const records = Array.from({ length: TOKEN_IMPORT_RETENTION.records - 1 }, (_, index) => ({
+    const checkpoint = prepared(1000);
+    const records = Array.from({ length: 513 }, (_, index) => ({
       id: id(index + 1), status: "credited"
     }));
     await new EncryptedStorageDriver(driver, "granola-token-imports").set(IMPORTS_KEY, [
       ...records, { id: checkpoint.tokenHash, status: "prepared", token, prepared: checkpoint }
     ]);
-    await expect(repository.savePrepared(id(10000), token, prepared(10000))).rejects.toThrow("Resource limit");
+    await repository.savePrepared(id(10000), token, prepared(10000));
     await repository.savePrepared(checkpoint.tokenHash, token, checkpoint);
     const wallet = new WalletRepository(driver);
     await repository.credit(checkpoint.tokenHash, wallet, addProofs(await wallet.load(), {
       mintUrl, unit: "sat", proofs: [{ amount: "1", id: keysetId, secret: "synthetic-retention-output", C }]
     }));
     const stored = await loadTokenImports(driver);
-    expect(stored).toHaveLength(TOKEN_IMPORT_RETENTION.records);
-    expect(stored.every(record => record.status === "credited")).toBe(true);
-    expect(stored.map(record => record.id)).toEqual([...records.map(record => record.id), checkpoint.tokenHash]);
+    expect(stored).toHaveLength(records.length + 2);
+    expect(stored.slice(0, records.length)).toEqual(records);
+    expect(stored.find(record => record.id === checkpoint.tokenHash)?.status).toBe("credited");
+    expect(stored.find(record => record.id === id(10000))?.status).toBe("prepared");
   });
 
   it("limits unresolved imports while a completed journal frees a pending slot", async () => {

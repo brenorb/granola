@@ -47,6 +47,11 @@ recovery instead of being silently normalized or counted toward the balance.
   data/keys and mint restore support. Full recovery archives preserve that exact
   state, and can be restored atomically into an empty profile. Stop the original
   profile first; deadlines and mint availability still apply.
+- Funding and imports have no lifetime operation-count limit. Completed funding
+  records and import receipts remain available for idempotency without consuming
+  the eight-pending-operation allowance or pending-work byte budget. New
+  preparations still have payload limits, and pending operations still reserve
+  recovery capacity. Actual browser storage capacity remains finite.
 - Wallet erasure blocks unresolved obligations. Full profile deletion shows
   obligation counts and requires typed confirmation. With unresolved state, it
   also requires a freshly downloaded matching recovery archive and a

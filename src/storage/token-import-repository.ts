@@ -11,7 +11,7 @@ import { withStorageLock } from "./mutation-lock.js";
 import { tokenImportInputs } from "../cashu/import-inputs.js";
 
 export const TOKEN_IMPORT_RETENTION = Object.freeze({
-  records: 512, pending: 8, bytes: RESOURCE_LIMITS.privateStoreBytes, recordBytes: RESOURCE_LIMITS.sessionBytes
+  pending: 8, bytes: RESOURCE_LIMITS.privateStoreBytes, recordBytes: RESOURCE_LIMITS.sessionBytes
 });
 
 function importRecordBytes(record: ImportRecord, ceiling: number): number {
@@ -22,15 +22,15 @@ function importRecordBytes(record: ImportRecord, ceiling: number): number {
 }
 
 function assertImportAdmission(records: ImportRecord[], record: PendingImport): void {
-  if (records.length >= TOKEN_IMPORT_RETENTION.records ||
-    records.filter(item => item.status === "prepared").length >= TOKEN_IMPORT_RETENTION.pending ||
+  const pending = records.filter(item => item.status === "prepared");
+  if (pending.length >= TOKEN_IMPORT_RETENTION.pending ||
     importRecordBytes(record, TOKEN_IMPORT_RETENTION.recordBytes) > TOKEN_IMPORT_RETENTION.recordBytes) {
     throw new ResourceLimitError();
   }
   let charged = TOKEN_IMPORT_RETENTION.recordBytes + 2048;
-  for (const item of records) {
+  for (const item of pending) {
     const size = importRecordBytes(item, TOKEN_IMPORT_RETENTION.bytes);
-    charged += item.status === "prepared" ? Math.max(size, TOKEN_IMPORT_RETENTION.recordBytes) : size;
+    charged += Math.max(size, TOKEN_IMPORT_RETENTION.recordBytes);
     if (charged > TOKEN_IMPORT_RETENTION.bytes) throw new ResourceLimitError();
   }
 }

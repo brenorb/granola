@@ -47,13 +47,12 @@ const batch: WalletPocket = {
 };
 
 describe("Granola agent API", () => {
-  it.each(["records", "pending"] as const)("refuses new invoices before mint I/O at the %s limit while existing quotes still recover", async limit => {
+  it("refuses new invoices before mint I/O at the pending limit while existing quotes still recover", async () => {
     const driver = new MemoryStorageDriver();
     const quotes = new QuoteRepository(driver);
-    const count = QUOTE_RETENTION[limit];
+    const count = QUOTE_RETENTION.pending;
     const records = Array.from({ length: count }, (_, index) => ({ ref: `retained-${index}`,
-      quote: { ...quote, quoteId: `synthetic-quote-${index}`, state: index === 0 || limit === "pending" ? "PAID" : "ISSUED" },
-      ...(index !== 0 && limit === "records" ? { credited: true } : {})
+      quote: { ...quote, quoteId: `synthetic-quote-${index}`, state: "PAID" }
     }));
     await new EncryptedStorageDriver(driver, "granola-quotes").set("granola.quotes.v1", records);
     const cashu = fakeCashu();
@@ -70,6 +69,30 @@ describe("Granola agent API", () => {
     expect(result.wallet.balances[0]?.amount).toBe("500");
     expect((await quotes.load())).toHaveLength(count);
     expect((await quotes.load())[0]?.credited).toBe(true);
+  });
+
+  it("requests and credits funding beyond the former lifetime limit without discarding receipts", async () => {
+    const driver = new MemoryStorageDriver();
+    const quotes = new QuoteRepository(driver);
+    const history = Array.from({ length: 129 }, (_, index) => ({ ref: `completed-${index}`,
+      quote: { ...quote, quoteId: `synthetic-completed-${index}`, state: "ISSUED" as const }, credited: true }));
+    await new EncryptedStorageDriver(driver, "granola-quotes").set("granola.quotes.v1", history);
+    const cashu = fakeCashu();
+    const api = new GranolaApi(new WalletRepository(driver), quotes, cashu, () => "new-funding");
+    cashu.createMintQuote.mockResolvedValue(quote);
+    cashu.checkAndMint.mockImplementation(async (original, checkpoint) => {
+      const keysetId = "00deadbeefcafeee";
+      await checkpoint.savePrepared(original, { keysetId,
+        outputs: [OutputData.serialize(OutputData.createSingleRandomData(500, keysetId))] });
+      return { quote: { ...original, state: "ISSUED" }, batch };
+    });
+    await expect(api.requestMint({ mintUrl: quote.mintUrl, unit: quote.unit, amount: quote.amount })).resolves.toBeDefined();
+    expect((await api.claimMint("new-funding")).wallet.balances[0]?.amount).toBe("500");
+    await api.claimMint("new-funding");
+    expect(cashu.checkAndMint).toHaveBeenCalledOnce();
+    expect(cashu.createMintQuote).toHaveBeenCalledOnce();
+    expect((await quotes.load()).slice(0, history.length)).toEqual(history);
+    expect(await quotes.load()).toHaveLength(history.length + 1);
   });
 
   it("bounds a newly prepared issuance before the port can submit it", async () => {

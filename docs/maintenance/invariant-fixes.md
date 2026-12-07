@@ -308,3 +308,11 @@ Regression coverage includes maker/taker admission without a provider, all three
 financial submission kinds without a provider, refund grace, strict-mode
 unavailability, stale/skewed evidence and rollback protection. Validation at this
 step: 823 tests passed, three historical tests skipped; typecheck passed.
+
+Funding/import admission now counts only unresolved work. The former 128-quote
+and 512-import lifetime ceilings and completed-history byte charges are removed;
+completion receipts are retained, not pruned. Pending-count, active-work byte and
+new-preparation payload limits remain. Regressions fund/credit/retry beyond 128
+completed quotes and import/credit beyond 512 receipts, preserving all prior
+records. The older quota descriptions above are historical and superseded by
+this correction. Targeted funding/import validation: 20 tests passed.

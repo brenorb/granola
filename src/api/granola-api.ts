@@ -50,19 +50,20 @@ interface StoredQuote {
   credited?: true;
 }
 
-export const QUOTE_RETENTION = Object.freeze({ records: 128, pending: 8,
+export const QUOTE_RETENTION = Object.freeze({ pending: 8,
   bytes: RESOURCE_LIMITS.privateStoreBytes, recordBytes: RESOURCE_LIMITS.sessionBytes });
 
 function assertQuoteAdmission(current: readonly StoredQuote[], additions: readonly (StoredQuote | undefined)[]): void {
   if (!additions.length) return;
-  if (current.length + additions.length > QUOTE_RETENTION.records ||
-    current.filter(item => !item.credited).length + additions.filter(item => !item?.credited).length > QUOTE_RETENTION.pending) {
+  const pending = current.filter(item => !item.credited);
+  if (pending.length + additions.filter(item => !item?.credited).length > QUOTE_RETENTION.pending) {
     throw new ResourceLimitError();
   }
   let charged = 2048;
-  for (const record of [...current, ...additions]) {
+  for (const record of additions) if (record) boundedJsonBytes(record, QUOTE_RETENTION.recordBytes);
+  for (const record of [...pending, ...additions.filter(item => !item?.credited)]) {
     const size = record ? boundedJsonBytes(record, additions.includes(record) ? QUOTE_RETENTION.recordBytes : QUOTE_RETENTION.bytes) : 0;
-    charged += record?.credited ? size : Math.max(size, QUOTE_RETENTION.recordBytes);
+    charged += Math.max(size, QUOTE_RETENTION.recordBytes);
     if (charged > QUOTE_RETENTION.bytes) throw new ResourceLimitError();
   }
 }
