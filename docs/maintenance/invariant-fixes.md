@@ -271,3 +271,9 @@ Database version 3 fences version-1/2 writers before migration: existing tabs
 receive versionchange and close; reopening older code fails with VersionError.
 Unit regressions cover divergent credits, a write racing cleanup, interrupted
 cleanup, backup/reset preservation, and upgrades from both old schema versions.
+
+Validation: 814 tests passed and three historical tests skipped; production
+build/typecheck passed. Real Chrome 157 with native IndexedDB/Web Locks and the
+production CSP passed all eight migration scenarios. The same runner failed
+on the unfixed `75db3fe` at the old-tab write check. Reproduction commands and
+the separate live settlement gate are in [browser-e2e.md](../guides/browser-e2e.md).

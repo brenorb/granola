@@ -116,9 +116,13 @@ try {
     stage = "mint-capabilities";
     report.capabilities = await pages[0].evaluate(async mints => {
       return Promise.all(mints.map(async mint => {
-        const info = await (await fetch(`${mint}/v1/info`)).json();
-        return { mint, version: info.version, nut07: info.nuts["7"]?.supported === true,
-          nut14: info.nuts["14"]?.supported === true, nut17: Boolean(info.nuts["17"]) };
+        try {
+          const response = await fetch(`${mint}/v1/info`);
+          if (!response.ok) return { mint, httpStatus: response.status, nut07: false, nut14: false };
+          const info = await response.json();
+          return { mint, httpStatus: response.status, version: info.version, nut07: info.nuts["7"]?.supported === true,
+            nut14: info.nuts["14"]?.supported === true, nut17: Boolean(info.nuts["17"]) };
+        } catch { return { mint, unreachable: true, nut07: false, nut14: false }; }
       }));
     }, mints);
     assert.ok(report.capabilities.every(mint => mint.nut07 && mint.nut14));
@@ -186,7 +190,14 @@ try {
       const row = taker.locator(`[data-order-id="${order.state.order_id}"]`);
       await row.locator('[data-take-order]').waitFor();
       stage = `run-${run + 1}-settle`;
-      await row.locator('[data-take-order]').click();
+      const confirmation = taker.waitForEvent("dialog");
+      const taking = row.locator('[data-take-order]').click();
+      const dialog = await confirmation;
+      assert.equal(dialog.type(), "confirm");
+      assert.ok(dialog.message().includes(`Order: ${order.state.order_id}, revision ${order.state.revision}.`));
+      assert.ok(mints.every(mint => dialog.message().includes(mint)));
+      await dialog.accept();
+      await taking;
       // Observe existing UI state; do not add repository reads or wake announcements during settlement.
       await Promise.all(pages.map((page, wallet) => page.waitForFunction(old => {
         if (document.querySelector('[data-granola-run-status="error"]')) return true;

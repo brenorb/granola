@@ -15,6 +15,7 @@
     "benchmark:nip17-live": "tsx scripts/nip17-live-benchmark.ts",
     "benchmark:nip17-profile": "GRANOLA_E2E_PROFILE=1 vitest run src/trade/happy-path.integration.test.ts --disableConsoleIntercept --reporter=verbose",
     "test": "vitest run",
+    "test:e2e:migration": "node scripts/e2e-wallet-migration.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
   },

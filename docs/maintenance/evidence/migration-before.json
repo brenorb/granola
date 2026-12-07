@@ -1,0 +1,28 @@
+{
+  "test": "real-browser-wallet-migration",
+  "base": "efa0c86fc1a2a28532d80dd232f59eac4543e86d",
+  "head": "75db3fe2dadde2cbd61586c2ecb8b7c671e013d9",
+  "sourceDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "productionCspUsed": true,
+  "externalNetworkBlocked": true,
+  "checks": [
+    {
+      "scenario": "old-profile-upgrade",
+      "status": "passed"
+    },
+    {
+      "scenario": "interrupted-identical-cleanup",
+      "status": "passed"
+    },
+    {
+      "scenario": "encrypted-cold-reload",
+      "status": "passed"
+    },
+    {
+      "scenario": "open-old-tab-cannot-credit",
+      "status": "failed"
+    }
+  ],
+  "browserVersion": "157.0.8103.51",
+  "status": "failed"
+}
