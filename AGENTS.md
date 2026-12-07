@@ -5,6 +5,14 @@
   three-message swap; accepted and rejected decisions are consolidated in
   `docs/performance/consolidation.md`.
 
+- Distinguish protocol requirements, deployment policy and environmental
+  assumptions. Default compatibility must accept optional mint metadata being
+  absent. Admission budgets count unresolved work; completed financial history
+  and idempotency receipts remain durable without lifetime operation quotas.
+- Record validation against the tested revision and reopen findings when new
+  evidence contradicts closure. Release readiness requires fresh real-browser
+  settlement and successful mint WebSocket notifications under production CSP.
+
 - Keep configured mint HTTPS and WSS origins paired in the page CSP. Validate
   new transports under the deployed CSP, including a successful subscription
   notification; a successful HTTP fallback alone does not validate WebSockets.

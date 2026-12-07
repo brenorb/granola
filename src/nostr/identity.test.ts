@@ -1,16 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { MemoryStorageDriver } from "../storage/wallet-repository.js";
-import { MakerIdentity, ORDER_KEY_RETENTION } from "./identity.js";
+import { MakerIdentity } from "./identity.js";
 import { EncryptedStorageDriver } from "../storage/encrypted-storage.js";
 
 const ORDER_A = "11111111-1111-4111-8111-111111111111";
 const ORDER_B = "22222222-2222-4222-8222-222222222222";
 
 describe("ephemeral maker order identity", () => {
-  it("refuses new keys at capacity while retaining legacy keys for retries, signing and explicit retirement", async () => {
+  it("creates fresh authorities beyond the former lifetime cap while retaining old signing keys", async () => {
     const driver = new MemoryStorageDriver();
-    const keys = Object.fromEntries(Array.from({ length: ORDER_KEY_RETENTION + 1 }, (_, index) => [
+    const keys = Object.fromEntries(Array.from({ length: 129 }, (_, index) => [
       `${(index + 1).toString(16).padStart(8, "0")}-1111-4111-8111-111111111111`,
       (index + 1).toString(16).padStart(64, "0") // Deterministic offline test scalars only.
     ]));
@@ -18,18 +18,18 @@ describe("ephemeral maker order identity", () => {
     const generate = vi.fn(() => new Uint8Array(32).fill(127));
     const identity = new MakerIdentity(driver, undefined, generate);
     const fresh = "ffffffff-1111-4111-8111-111111111111";
-    await expect(identity.publicKey(fresh)).rejects.toThrow("Resource limit");
-    expect(generate).not.toHaveBeenCalled();
+    await identity.publicKey(fresh);
+    expect(generate).toHaveBeenCalledOnce();
     const existing = Object.keys(keys)[0]!;
     const publicKey = await identity.publicKey(existing);
     expect((await identity.sign({ kind: 30078, created_at: 1_700_000_000, tags: [], content: "{}" }, existing)).pubkey)
       .toBe(publicKey);
-    expect(await identity.listOrderIds()).toHaveLength(ORDER_KEY_RETENTION + 1);
+    expect(await identity.listOrderIds()).toHaveLength(Object.keys(keys).length + 1);
     await identity.destroy(existing);
     await identity.destroy(Object.keys(keys)[1]!);
     await identity.publicKey(fresh);
     expect(generate).toHaveBeenCalledOnce();
-    expect(await identity.listOrderIds()).toHaveLength(ORDER_KEY_RETENTION);
+    expect(await identity.listOrderIds()).toHaveLength(Object.keys(keys).length - 1);
   });
 
   it("migrates existing order keys without changing authority or keeping plaintext", async () => {

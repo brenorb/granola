@@ -19,7 +19,6 @@ export const RESOURCE_LIMITS = Object.freeze({
   sessionBytes: 512 * 1024,
   cashuPreparationBytes: 128 * 1024,
   mintObservations: 8,
-  tradeSessions: 128,
   activeTradeSessions: 8,
   transcriptEntries: 64
 });

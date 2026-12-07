@@ -20,15 +20,16 @@ import type { StorageDriver } from "./wallet-repository.js";
 const OUTBOX_KEY = "granola.order-outbox.v3";
 const HEX_32 = /^[0-9a-f]{64}$/;
 const HEX_64 = /^[0-9a-f]{128}$/;
-export const ORDER_OUTBOX_RETENTION = Object.freeze({ records: 128,
+export const ORDER_OUTBOX_RETENTION = Object.freeze({ pending: 128,
   bytes: RESOURCE_LIMITS.privateStoreBytes, recordBytes: RESOURCE_LIMITS.cashuPreparationBytes });
 
 function assertNewOrderAdmission(entries: OrderOutboxEntry[]): void {
-  if (entries.length >= ORDER_OUTBOX_RETENTION.records) throw new ResourceLimitError();
+  const pending = entries.filter(entry => entry.status !== "committed");
+  if (pending.length >= ORDER_OUTBOX_RETENTION.pending) throw new ResourceLimitError();
   let charged = ORDER_OUTBOX_RETENTION.recordBytes + 2048;
-  for (const entry of entries) {
+  for (const entry of pending) {
     const size = boundedJsonBytes(entry, ORDER_OUTBOX_RETENTION.bytes);
-    charged += entry.status === "committed" ? size : Math.max(size, ORDER_OUTBOX_RETENTION.recordBytes);
+    charged += Math.max(size, ORDER_OUTBOX_RETENTION.recordBytes);
     if (charged > ORDER_OUTBOX_RETENTION.bytes) throw new ResourceLimitError();
   }
 }

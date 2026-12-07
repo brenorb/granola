@@ -52,6 +52,11 @@ recovery instead of being silently normalized or counted toward the balance.
   the eight-pending-operation allowance or pending-work byte budget. New
   preparations still have payload limits, and pending operations still reserve
   recovery capacity. Actual browser storage capacity remains finite.
+- Completed trades, idempotency bindings, committed order publications and
+  order-authority keys have no lifetime count ceiling. Trade admission counts
+  unresolved sessions and reserves their recovery capacity; publication
+  admission counts uncommitted work. Completed material is preserved for
+  retries/recovery, and keys are retired only through explicit existing actions.
 - Wallet erasure blocks unresolved obligations. Full profile deletion shows
   obligation counts and requires typed confirmation. With unresolved state, it
   also requires a freshly downloaded matching recovery archive and a

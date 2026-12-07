@@ -316,3 +316,14 @@ new-preparation payload limits remain. Regressions fund/credit/retry beyond 128
 completed quotes and import/credit beyond 512 receipts, preserving all prior
 records. The older quota descriptions above are historical and superseded by
 this correction. Targeted funding/import validation: 20 tests passed.
+
+Trade admission now charges only unresolved sessions and the new session, not
+completed sessions or historical request bindings. Order publication admission
+charges only uncommitted entries. Order-authority creation has no lifetime key
+count ceiling. Nothing is automatically deleted or merged: old signing keys,
+completed sessions, exact request bindings and committed publications survive.
+The previous 128-record/authority policy descriptions are superseded. Tests
+admit new work beyond 128 old sessions/publications/authorities, preserve exact
+retries and old signing authority, and retain unresolved-work byte/count limits
+and competing-admission serialization. Targeted trade/order validation: 66 tests
+passed, three historical tests skipped; typecheck passed.

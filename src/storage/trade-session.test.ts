@@ -432,16 +432,18 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
-  it("reserves admission headroom for unresolved journals while charging resolved history at its actual size", async () => {
+  it("reserves admission headroom for unresolved journals without charging resolved history", async () => {
     const pending = structuredClone(session);
     const next = await revisionZeroTaker();
-    const limits = { records: 128, active: 8, bytes: 256 * 1024, sessionBytes: 128 * 1024 };
+    const limits = { active: 8, bytes: 256 * 1024, sessionBytes: 128 * 1024 };
     expect(() => assertTradeAdmission([pending], next, [], limits)).toThrow(ResourceLimitError);
     expect(() => assertTradeAdmission([pending], next, [], { ...limits, bytes: 512 * 1024 })).not.toThrow();
     const inactive = await revisionZeroTaker("13".repeat(32));
     inactive.phase = "frozen";
     inactive.privateState.transcript.choreography.phase = "failed";
+    Object.assign(inactive.privateState, { syntheticHistory: "x".repeat(limits.bytes + 1) });
     expect(() => assertTradeAdmission([inactive], next, [], limits)).not.toThrow();
+    expect(() => assertTradeAdmission([inactive], next, Array(4097).fill("synthetic-retained-binding"), limits)).not.toThrow();
     pending.phase = "frozen"; // A frozen financial journal still needs its entire recovery allowance.
     expect(() => assertTradeAdmission([pending], next, [], limits)).toThrow(ResourceLimitError);
     expect(() => assertTradeAdmission([], next, [], { ...limits, sessionBytes: 1 })).toThrow(ResourceLimitError);
@@ -503,10 +505,10 @@ describe("trade session v2 repository", () => {
     expect(await repository.get(candidate.sessionId)).toBeUndefined();
   });
 
-  it("refuses a new session at the retained-record limit without pruning old records or bindings", async () => {
+  it("admits a new session beyond the former retained limit without pruning records or idempotency bindings", async () => {
     const raw = new MemoryStorageDriver();
     const history: TradeSession[] = [];
-    for (let i = 0; i < RESOURCE_LIMITS.tradeSessions; i++) {
+    for (let i = 0; i < 129; i++) {
       const archived = await revisionZeroTaker((i + 256).toString(16).padStart(64, "0"));
       archived.phase = "frozen";
       archived.privateState.transcript.choreography.phase = "failed";
@@ -515,8 +517,9 @@ describe("trade session v2 repository", () => {
     await raw.set("granola.trade-sessions.v2", history);
     const repository = new TradeSessionRepository(raw);
     const candidate = await revisionZeroTaker("51".repeat(32));
-    await expect(repository.createTakerForRequest(takerStartIntent, candidate)).rejects.toThrow(ResourceLimitError);
-    expect((await repository.list()).map(item => item.sessionId)).toEqual(history.map(item => item.sessionId));
+    await repository.createTakerForRequest(takerStartIntent, candidate);
+    await expect(new TradeSessionRepository(raw).createTakerForRequest(takerStartIntent, candidate)).resolves.toEqual(candidate);
+    expect((await repository.list()).map(item => item.sessionId)).toEqual([...history.map(item => item.sessionId), candidate.sessionId]);
     const next = structuredClone(history[0]!);
     next.revision++; next.updatedAt++;
     await repository.save(next, 0);

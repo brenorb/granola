@@ -96,12 +96,10 @@ describe("OrderOutboxRepository", () => {
         receipts: status === "staged" ? [] : [{ relay: "wss://one.example", ok: true, message: "stored" }] } };
   }
 
-  it.each(["records", "bytes"] as const)("refuses new orders at the %s limit while exact retries and acknowledgements still finish", async limit => {
+  it("refuses new orders at the pending-work byte limit while retries and acknowledgements still finish", async () => {
     const driver = new MemoryDriver();
-    const count = limit === "records" ? ORDER_OUTBOX_RETENTION.records
-      : Math.floor((ORDER_OUTBOX_RETENTION.bytes - 2048) / ORDER_OUTBOX_RETENTION.recordBytes);
-    const entries = await Promise.all(Array.from({ length: count }, (_, index) => retained(index + 1,
-      limit === "records" ? "committed" : "staged")));
+    const count = Math.floor((ORDER_OUTBOX_RETENTION.bytes - 2048) / ORDER_OUTBOX_RETENTION.recordBytes);
+    const entries = await Promise.all(Array.from({ length: count }, (_, index) => retained(index + 1, "staged")));
     await driver.set("granola.order-outbox.v3", entries);
     const repository = new OrderOutboxRepository(driver, undefined, () => true);
     const stage = vi.fn(publication);
@@ -113,14 +111,15 @@ describe("OrderOutboxRepository", () => {
       publication: { ...entries[0]!.publication, receipts: [{ relay: "wss://two.example", ok: true, message: "stored" }] } });
     await repository.clearAcknowledged(entries[0]!.intent.orderId);
     expect((await repository.list())).toHaveLength(count);
-    if (limit === "bytes") await repository.ensureStaged(intent(), stage);
+    await repository.ensureStaged(intent(), stage);
     expect((await repository.load(entries[0]!.intent.orderId))?.status).toBe("committed");
   });
 
-  it("serializes competing direct admissions across repositories at the last retained slot", async () => {
+  it("serializes competing direct admissions across repositories at the last pending-work slot", async () => {
     const driver = new MemoryDriver();
-    await driver.set("granola.order-outbox.v3", await Promise.all(Array.from({ length: ORDER_OUTBOX_RETENTION.records - 1 },
-      (_, index) => retained(index + 1))));
+    const count = Math.floor((ORDER_OUTBOX_RETENTION.bytes - 2048) / ORDER_OUTBOX_RETENTION.recordBytes);
+    await driver.set("granola.order-outbox.v3", await Promise.all(Array.from({ length: count - 1 },
+      (_, index) => retained(index + 1, "staged"))));
     const second = await retained(10000);
     let stages = 0;
     const results = await Promise.allSettled([
@@ -131,7 +130,19 @@ describe("OrderOutboxRepository", () => {
     ]);
     expect(results.map(result => result.status)).toEqual(["fulfilled", "rejected"]);
     expect(stages).toBe(1);
-    expect(await new OrderOutboxRepository(driver, undefined, () => true).list()).toHaveLength(ORDER_OUTBOX_RETENTION.records);
+    expect(await new OrderOutboxRepository(driver, undefined, () => true).list()).toHaveLength(count);
+  });
+
+  it("admits new orders beyond the former lifetime cap without dropping committed publications", async () => {
+    const driver = new MemoryDriver();
+    const history = await Promise.all(Array.from({ length: 129 }, (_, index) => retained(index + 1)));
+    await driver.set("granola.order-outbox.v3", history);
+    const repository = new OrderOutboxRepository(driver, undefined, () => true);
+    const stage = vi.fn(publication);
+    await repository.ensureStaged(intent(), stage);
+    expect(stage).toHaveBeenCalledOnce();
+    expect((await repository.list()).slice(0, history.length)).toEqual(history);
+    expect(await repository.list()).toHaveLength(history.length + 1);
   });
 
   it("rejects oversized new publication state without persisting a partial entry", async () => {
