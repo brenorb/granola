@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { verifyEvent } from "nostr-tools/pure";
-import { intervalUnion as union, settlementLegForSlot } from "./lib/live-profile.mjs";
+import { intervalUnion as union, mintEndpointOperation, settlementLegForSlot } from "./lib/live-profile.mjs";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 const origin = process.env.GRANOLA_PROFILE_URL ?? "http://127.0.0.1:5183/";
@@ -21,9 +21,17 @@ report.browserVersion = browser.version();
 let stage = "startup";
 let pages = [];
 let crashedPages = 0;
+const mintRequests = [];
+const fundingSteps = [];
 
 function observe(page) {
   page.on("crash", () => { crashedPages += 1; });
+  page.on("response", response => {
+    const url = new URL(response.url());
+    // Only fixed endpoint names; quote IDs, query strings and bodies stay private.
+    const operation = mintEndpointOperation(url.href, mints);
+    if (operation) mintRequests.push({ mint: url.origin, operation, status: response.status() });
+  });
   const spans = [], publicEvents = new Map();
   const signatures = { checked: 0, invalid: 0 };
   page.on("websocket", socket => {
@@ -129,11 +137,14 @@ try {
     stage = "funding";
     // Fund both units so the same isolated pair exercises maker buy and sell.
     for (const page of pages) for (const unit of ["sat", "usd"]) {
+      const step = { variant: variant.name, wallet: pages.indexOf(page), unit, completed: false };
+      fundingSteps.push(step);
       await page.locator(`[data-mint-unit="${unit}"]`).click();
       await poll(() => page.evaluate(async unit => {
         const wallet = (await window.granola.getState()).wallet;
         return wallet.balances.some(b => b.unit === unit && BigInt(b.amount) >= 10000n);
       }, unit));
+      step.completed = true;
       console.log(JSON.stringify({ stage: "funded", variant: variant.name, wallet: pages.indexOf(page), unit }));
     }
     profiles.push({ ...variant, pages, observations });
@@ -311,6 +322,7 @@ try {
   await writeFile(output, JSON.stringify(report, null, 2));
 } catch (error) {
   report.failure = { stage, errorClass: error.name,
+    fundingSteps, mintRequests,
     runnerLine: /profile-live-trades\.mjs:(\d+)/.exec(error.stack ?? "")?.[1],
     reason: [
       ["page_crashed", /page crashed|target crashed/i],
@@ -324,10 +336,14 @@ try {
     const trades = await window.granola?.listTrades();
     const error = document.querySelector('[data-granola-run-error]')?.dataset.granolaRunError ??
       document.querySelector('#status')?.textContent ?? "";
-    const codes = ["spent-witness", "proof-not-spent", "proof-state", "nut07", "nut14", "keyset", "token-commitment", "hash", "Failed to fetch"];
+    const codes = ["spent-witness", "proof-not-spent", "proof-state", "nut07", "nut14", "keyset", "token-commitment", "hash", "Failed to fetch",
+      "Mint request timed out", "Mint connection failed", "Mint returned an invalid response"];
     return { trades: trades?.map(t => ({ phase: t.phase, role: t.role,
       legs: Object.fromEntries(Object.entries(t.evidence.legs).map(([leg, e]) => [leg, e.mintState])) })),
-      errorCodes: codes.filter(code => error.includes(code)) };
+      errorCodes: codes.filter(code => error.includes(code)),
+      funding: (await window.granola.getState()).quotes.map(quote => ({ unit: quote.unit,
+        state: quote.state, walletCredit: quote.walletCredit })),
+      statusIsError: document.querySelector("#status")?.classList.contains("error") === true };
   }).catch(() => ({ unavailable: true }))));
   // No browser error strings, invoice URLs or payloads.
   await writeFile(output, JSON.stringify(report, null, 2));

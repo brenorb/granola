@@ -272,8 +272,20 @@ receive versionchange and close; reopening older code fails with VersionError.
 Unit regressions cover divergent credits, a write racing cleanup, interrupted
 cleanup, backup/reset preservation, and upgrades from both old schema versions.
 
-Validation: 814 tests passed and three historical tests skipped; production
+Validation: 817 tests passed and three historical tests skipped; production
 build/typecheck passed. Real Chrome 157 with native IndexedDB/Web Locks and the
 production CSP passed all eight migration scenarios. The same runner failed
 on the unfixed `75db3fe` at the old-tab write check. Reproduction commands and
 the separate live settlement gate are in [browser-e2e.md](../guides/browser-e2e.md).
+
+The final source revision `f365683` passed all eight Chrome scenarios again
+([before](evidence/migration-before.json), [after](evidence/migration-after.json)).
+Two production-browser live attempts stopped during first-wallet USD funding,
+before creating its quote or starting either swap. Both configured mints returned
+HTTP 200 for capability discovery; SAT funding succeeded. A separate adapter
+probe classified its USD attempt as `Mint request timed out`. Sanitized
+[live retry evidence](evidence/migration-live-retry.json) preserves only fixed
+endpoint names/statuses and funding states, with no quote IDs or invoices.
+Neither cross-mint settlement direction nor successful mint WebSocket
+notifications was validated in these attempts. This live merge gate remains
+incomplete; the branch has not been merged.

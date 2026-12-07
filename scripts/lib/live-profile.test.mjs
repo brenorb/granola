@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { intervalUnion, summarizeProfile, settlementLegForSlot } from "./live-profile.mjs";
+import { intervalUnion, mintEndpointOperation, summarizeProfile, settlementLegForSlot } from "./live-profile.mjs";
 
 describe("live profiling attribution", () => {
+  it("retains only fixed mint operation names from private request URLs", () => {
+    const mints = ["https://mint.example"];
+    expect(mintEndpointOperation("https://mint.example/v1/mint/quote/bolt11/synthetic-private-id?token=synthetic-private-marker", mints))
+      .toBe("mint/quote/bolt11");
+    expect(mintEndpointOperation("https://mint.example/v1/keys/synthetic-private-id", mints)).toBe("keys");
+    expect(mintEndpointOperation("https://mint.example/v1/private/synthetic-private-id", mints)).toBeUndefined();
+    expect(mintEndpointOperation("https://mint.example.evil/v1/info", mints)).toBeUndefined();
+  });
   it("maps buy-order protocol slots to the actual settlement mint and unit", () => {
     expect(settlementLegForSlot("sell", "base")).toBe("base");
     expect(settlementLegForSlot("sell", "quote")).toBe("quote");

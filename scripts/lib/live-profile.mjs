@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
 
+/** Keep IDs, query strings, bodies and unconfigured origins out of diagnostics. */
+export function mintEndpointOperation(value, mints) {
+  const url = new URL(value);
+  if (!mints.includes(url.origin)) return undefined;
+  return ["mint/quote/bolt11", "mint/bolt11", "checkstate", "restore", "swap", "keysets", "keys", "info"]
+    .find(endpoint => url.pathname === `/v1/${endpoint}` || url.pathname.startsWith(`/v1/${endpoint}/`));
+}
+
 export function settlementLegForSlot(side, slot) {
   assert.ok(["sell", "buy"].includes(side) && ["base", "quote"].includes(slot));
   return side === "sell" ? slot : slot === "base" ? "quote" : "base";

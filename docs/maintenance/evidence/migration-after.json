@@ -1,7 +1,7 @@
 {
   "test": "real-browser-wallet-migration",
   "base": "efa0c86fc1a2a28532d80dd232f59eac4543e86d",
-  "head": "3c0852e2026079097198582aecfb68a14e1ff354",
+  "head": "f365683e29ce3e32503b9fca94d1d4b05b25da68",
   "sourceDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "productionCspUsed": true,
   "externalNetworkBlocked": true,
