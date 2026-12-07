@@ -383,6 +383,8 @@ export const PUBLIC_ERROR_MESSAGES: ReadonlySet<string> = new Set([
   "Price must be a positive decimal with at most two places",
   "Price must be greater than zero",
   "Private storage migration verification failed",
+  "Private storage migration conflict; preserve this profile",
+  "Private storage migration requires atomic cleanup",
   "Private trade message received no authenticated inbox acknowledgement",
   "Private trade observations are invalid",
   "Private trade token is invalid",

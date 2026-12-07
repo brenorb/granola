@@ -64,4 +64,14 @@ describe("public error containment", () => {
       expect(/nsec1|cashu[AB][a-zA-Z0-9_-]{20}|[a-f0-9]{64}/.test(message)).toBe(false);
     }
   });
+
+  it.each(["Private storage migration conflict; preserve this profile", "Private storage migration requires atomic cleanup"])(
+    "shows actionable migration errors without private details: %s", async message => {
+      const error = await publicOperation(async () => { throw new Error(message, { cause: new Error(marker) }); })
+        .catch(value => value as PublicOperationError);
+      expect(error.message).toBe(message);
+      expect("cause" in error).toBe(false);
+      expect(publicErrorMessage(`${message}: ${marker}`)).toBe(UNKNOWN_PUBLIC_ERROR);
+    }
+  );
 });

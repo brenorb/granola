@@ -38,6 +38,7 @@ recovery instead of being silently normalized or counted toward the balance.
   rolling back application code does not downgrade the wallet database. Cleanup
   compares and deletes plaintext in one transaction. If plaintext and ciphertext
   differ, operations, backups and erasure stop while both copies remain intact.
+  The public API displays `Private storage migration conflict; preserve this profile`.
   Preserve that profile for recovery; automatically combining proofs can revive
   spent inputs.
 - Funding and token imports persist exact output preparation before spending or
