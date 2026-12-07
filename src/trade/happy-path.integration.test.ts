@@ -487,7 +487,7 @@ describe("two-party coordinator happy path", () => {
     const create = await orderApi.publishOrder({
       side,
       amount: "20",
-      priceCentsPerBtc: "5000000",
+      priceQuoteAtomsPer100MBaseAtoms: "5000000",
       expiresAt: NOW + 9 * 86_400
     });
     const book = (await orderService.loadBook(selectedMarket, NOW)).book;
@@ -880,5 +880,9 @@ describe("two-party coordinator happy path", () => {
       quoteMint: "https://one-mint.example",
       quoteUnit: "usd"
     });
+  }, 60_000);
+
+  it.each(["buy", "sell"] as const)("preserves the three-message swap for a non-SAT/USD %s order", async side => {
+    await settleHappyPath({ ...TEST_MARKET, baseUnit: "msat", quoteUnit: "eur" }, side);
   }, 60_000);
 });

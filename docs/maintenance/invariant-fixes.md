@@ -27,7 +27,7 @@ evidence; a passing suite alone does not close an item.
 | I19 | Fixed | Count/byte/work gates precede relay buffering, custom-port cloning, JSONInt/CBOR decoding and signature work. HTTP admission/deadlines and shared WebSocket frame/window/socket budgets prevent queued financial submissions and stalled-slot leaks. New trade/import/quote/order admission and preparation have count/byte budgets, with exact retries and existing recovery retained. Transcript and observation growth, live heads/IDs/queues and metadata/probe caches are bounded. Overflow fails explicitly or requests authenticated backfill; financial journals and current cancellation heads are never silently evicted. The sections below record ceilings and legacy exceptions. The pinned-SDK socket test receives a NUT-17 notification; HTTPS/WSS CSP origins stay paired, with no new transport/origin. |
 | I20 | Fixed | Order construction/signed ingress reject Unix timestamps outside JavaScript's date range; book filtering and per-row rendering isolate corrupt cached rows. Domain and mixed-row UI regressions. |
 | I21 | Fixed | Trade API and both session factories admit a current partially-filled projection with positive unreserved remainder. Strict revision, amount, partial execution, minimum and dust guards remain; paired maker/taker regressions exercise a subsequent fill. |
-| I22 | Fixed | Protocol v1 explicitly admits SAT/USD only at order, market-ID, API, session factory, wire terms and storage boundaries. Unsupported base/quote scales reject before satoshi arithmetic; domain, API and wire regressions. Generic wallet imports remain independent of trade support. |
+| I22 | Fixed | Canonical negotiated Cashu unit pairs are supported across orders, market IDs, API, wire, storage and session factories. Pricing is an explicit integer quote-atom ratio with a fixed 100,000,000-base-atom scale; the BTC-named convenience input requires a sat base. Generic SDK input avoids inferring currency precision. MSAT/EUR three-message buy/sell settlement and MSAT/USD and fiat pricing regressions cover the correction. |
 | I23 | Fixed | Take requires a final confirmation of exact integer settlement amounts, price, issuers/active-keyset policy, fees and bounded 10/20/30-minute deadlines with at most 5-minute negotiation shift. The returned intent uses the displayed immutable projection/revision; API stale-head and accepted-plan guards enforce it. Confirmation/cancellation and changing-record regressions. |
 | I24 | Fixed | Initial publication, retry and cancellation use shared feedback requiring non-staged status plus a positive relay ACK before saying published. Zero-ACK/staged regressions show a local-save/pending message. |
 | I25 | Fixed | Full portable archives include proofs, exact issuance/import preparations, reservations, order/session keys, private journals and pending publications. Semantic validation precedes atomic restore into an empty encrypted profile. A lifecycle gate makes deletion checks exclusive; wallet clearing blocks obligations, and unresolved profile reset requires a current archive plus typed state-specific confirmation. Regressions restore lost mint outputs and a mid-swap locked HTLC after deleting the original profile, reject stale/edited archives and test cancellation/override UI paths. |
@@ -227,3 +227,33 @@ cannot be released as trade reservations and disappear only when the atomic
 wallet/receipt commit retires their journal. Exact checkpoint retries remain
 available. Tests cover both allocation race orders, reserved-input import rejection
 before mint submission, restored-profile visibility and recovery-to-credit.
+
+## Sequence-diagram review correction — 2026-12-06
+
+The protocol-wide SAT/USD restriction recorded in the initial I22 remediation
+was too broad and has been removed. The demo configuration remains SAT/USD;
+core orders, market IDs, wire terms, session factories, storage and APIs accept
+other canonical unit pairs. An explicit SDK atom-price input preserves correct
+integer arithmetic without treating another base unit as satoshis. The v1 wire
+field and the default three-message sequence remain unchanged. Final take
+confirmation labels generic unit pairs using the actual negotiated mint units.
+Regression coverage includes MSAT/USD and EUR/USD pricing and complete MSAT/EUR
+swaps for both order sides, preserving exactly `reserve_propose`, `reserve_accept`,
+and `quote_lock`.
+
+Resource admission ceilings and mandatory NUT-06 clock responses are implementation
+policies added during remediation, not requirements derived from the original
+sequence diagram. They remain separately reviewable policy choices. Payload/work
+budgets protect the process; retained-record ceilings also limit workload and need
+an explicit deployment/retention policy. Existing financial material is preserved.
+
+Peer-HTLC authenticity is part of the diagram's verify-before-counter-lock step.
+Cashu NUT-12 is optional generally, but the current implementation requires DLEQ
+as its mechanism for authenticating an offered locked proof before exchanging
+funds. NUT-07 UNSPENT alone cannot perform that authentication. Removing this
+requirement safely needs an equivalent authenticity check, not only an optional
+flag on the current check.
+
+Correction validation: 808 tests passed, three historical tests skipped;
+production build/typecheck and `git diff --check` passed. The currency correction
+does not change the currently implemented clock, DLEQ or retention policies.

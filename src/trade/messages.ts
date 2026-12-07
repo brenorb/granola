@@ -11,7 +11,7 @@ import {
 } from "nostr-tools";
 
 import { canonicalJson } from "../core/canonical-json.js";
-import { assertSupportedTradeUnits } from "../core/market.js";
+import { assertCanonicalTradeUnits } from "../core/market.js";
 import { assertRumorCapacity, MAX_ENCODED_TRADE_BYTES } from "./message-capacity.js";
 
 export type JsonValue =
@@ -274,7 +274,7 @@ function assertTerms(value: unknown): asserts value is GranolaTradeTerms {
     }
   }
   normalizedMint(terms.base_mint, "base_mint");
-  assertSupportedTradeUnits(terms.base_unit, terms.quote_unit);
+  assertCanonicalTradeUnits(terms.base_unit, terms.quote_unit);
   normalizedMint(terms.quote_mint, "quote_mint");
   for (const field of ["base_keyset", "quote_keyset"] as const) {
     if (typeof terms[field] !== "string" || !/^[0-9a-f]{16,66}$/.test(terms[field])) {

@@ -115,7 +115,7 @@ function parseCanonicalState(value: unknown): OrderState {
       acceptableMints: input.requested.acceptable_mints
     },
     amount: input.original_amount,
-    priceCentsPerBtc: input.price_cents_per_btc,
+    priceQuoteAtomsPer100MBaseAtoms: input.price_cents_per_btc,
     execution: input.execution,
     minimumFillAmount: input.minimum_fill_amount
   });

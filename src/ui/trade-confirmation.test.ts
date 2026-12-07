@@ -29,6 +29,19 @@ describe("final take authorization", () => {
     expect(confirmTakeOrder(order(), "2000", market, () => false)).toBeUndefined();
   });
 
+  it("confirms generic raw-unit amounts and price scale without BTC/USD labels", () => {
+    const current = order();
+    current.state.base_unit = current.state.offered.unit = "eur";
+    current.state.quote_unit = current.state.requested.unit = "usdt";
+    const genericMarket = { ...market, baseUnit: "eur", quoteUnit: "usdt" };
+    const confirm = vi.fn((_message: string) => true);
+    expect(confirmTakeOrder(current, "2000", genericMarket, confirm)).toBeDefined();
+    const message = confirm.mock.calls[0]![0];
+    expect(message).toContain("2000 eur atoms for exactly 99 usdt atoms");
+    expect(message).toContain("4950000 usdt atoms per 100000000 eur atoms");
+    expect(message).not.toMatch(/SAT|USD cents|BTC/);
+  });
+
   it("binds the request to the displayed snapshot even if the live record changes", () => {
     const current = order();
     const before = structuredClone(current);

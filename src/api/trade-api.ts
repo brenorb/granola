@@ -3,7 +3,7 @@ import { assertAlignedMintClock, type MintClockSample } from "../cashu/mint-cloc
 import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT } from "../core/resource-limits.js";
 import { protectPublicMethods } from "../core/public-error.js";
 import { verifyEvent } from "nostr-tools/pure";
-import { assertSupportedTradeUnits } from "../core/market.js";
+import { assertCanonicalTradeUnits } from "../core/market.js";
 import { parseProjectionEvent } from "../order/events.js";
 import { isAvailableOrderState } from "../order/model.js";
 import { unreservedPocket, type ProofReservationState } from "../core/proof-reservations.js";
@@ -254,7 +254,7 @@ export class TradeApi {
   private readonly runFundingExclusive: TradeApiOptions["runFundingExclusive"];
 
   constructor(options: TradeApiOptions) {
-    assertSupportedTradeUnits(options.market.baseUnit, options.market.quoteUnit);
+    assertCanonicalTradeUnits(options.market.baseUnit, options.market.quoteUnit);
     this.reservations = options.reservations;
     this.runFundingExclusive = options.runFundingExclusive;
     this.orderOutbox = options.orderOutbox;

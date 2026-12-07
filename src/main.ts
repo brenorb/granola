@@ -1,5 +1,6 @@
 import { GranolaApi, QuoteRepository, type GranolaState } from "./api/granola-api.js";
 import { OrderApi, TEST_MARKET, type PublishOrderInput } from "./api/order-api.js";
+import { resolveOrderPrice } from "./order/model.js";
 import { TradeApi, type TakeOrderInput } from "./api/trade-api.js";
 import type { GranolaBrowserFacade } from "./sdk.js";
 import { nip19 } from "nostr-tools";
@@ -81,7 +82,7 @@ async function publishOrderWithFunding(input: PublishOrderInput) {
     (await api.getState()).wallet,
     input.side,
     input.amount,
-    input.priceCentsPerBtc,
+    resolveOrderPrice(input, TEST_MARKET.baseUnit),
     TEST_MARKET
   );
   const publication = await orderApi.publishOrder(input);

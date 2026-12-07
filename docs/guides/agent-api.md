@@ -240,6 +240,20 @@ and converts it to integer `priceCentsPerBtc` for the agent API. Settlement uses
 `quote_cents = (base_sats * price_cents_per_btc) / 100_000_000`, truncating the
 remainder and rejecting a zero-cent result.
 
+That is the browser demo's configured market. The core SDK accepts other
+canonical Cashu unit pairs. For those markets, `createOrderState` and
+`OrderApi.publishOrder` accept `priceQuoteAtomsPer100MBaseAtoms`: an integer count
+of quote mint atoms per 100,000,000 base mint atoms. Settlement always computes
+`floor(baseAtoms * price / 100000000)` without guessing the assets' precision.
+For example, 200 EUR-cent atoms at a price of `125000000` settle for 250 USD-cent
+atoms. A price of `5000` per 100,000,000 MSAT atoms settles that amount for 5,000
+USD-cent atoms; it is not a BTC-priced input applied to millisatoshis.
+
+Use exactly one price input. The older `priceCentsPerBtc` convenience input is
+retained for a `sat` base. The signed v1 field remains named
+`price_cents_per_btc`; it carries the same fixed-scale integer price for every
+market, so existing SAT/USD events and transcript hashes remain unchanged.
+
 ## Fake mint behavior
 
 The default Testnut mints automatically mark fake BOLT11 quotes paid. Call

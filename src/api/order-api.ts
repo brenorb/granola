@@ -8,6 +8,8 @@ import {
   fillOrder as fillOrderState,
   releaseOrder as releaseOrderState,
   reserveOrder as reserveOrderState,
+  resolveOrderPrice,
+  type OrderPriceInput,
   type ExactMarket,
   type FillOrderInput,
   type OrderState,
@@ -69,10 +71,9 @@ export interface OrderServicePort {
   loadBook(market: ExactMarket, now: number): Promise<LoadedOrderBook>;
 }
 
-export interface PublishOrderInput {
+export type PublishOrderInput = OrderPriceInput & {
   side: "buy" | "sell";
   amount: string;
-  priceCentsPerBtc: string;
   expiresAt?: number;
   execution?: "all_or_none" | "partial";
   minimumFillAmount?: string;
@@ -354,7 +355,7 @@ export class OrderApi {
             }
           }),
       amount: input.amount,
-      priceCentsPerBtc: input.priceCentsPerBtc,
+      priceQuoteAtomsPer100MBaseAtoms: resolveOrderPrice(input, this.market.baseUnit),
       ...(input.execution === undefined ? {} : { execution: input.execution }),
       ...(input.minimumFillAmount === undefined
         ? {}

@@ -139,8 +139,9 @@ describe("strict Granola NIP-17 messages", () => {
   });
 
   it("binds the integer BTC price to the truncated quote amount", async () => {
-    await expect(termsHash({ ...terms, base_unit: "msat" })).rejects.toThrow("SAT/USD trades only");
-    await expect(termsHash({ ...terms, quote_unit: "sat" })).rejects.toThrow("SAT/USD trades only");
+    await expect(termsHash({ ...terms, base_unit: "msat", quote_unit: "eur" })).resolves.toMatch(/^[0-9a-f]{64}$/);
+    await expect(termsHash({ ...terms, base_unit: "usd", quote_unit: "eur" })).resolves.toMatch(/^[0-9a-f]{64}$/);
+    await expect(termsHash({ ...terms, base_unit: "msat/usd" })).rejects.toThrow();
     await expect(termsHash({
       ...terms,
       base_amount: "200",

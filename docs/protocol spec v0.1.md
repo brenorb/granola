@@ -123,6 +123,15 @@ Division truncates toward zero. A zero result is invalid. The base amount is
 never changed to compensate for a fractional quote unit. Each partial fill
 recomputes this formula independently.
 
+Currency identifiers are negotiated mint units, not a SAT/USD allowlist. The
+`100000000` denominator is the v1 fixed-point price scale: the numerator counts
+quote mint atoms per 100,000,000 base mint atoms. It does not infer either mint's
+display precision. The `price_cents_per_btc` wire name is retained for compatibility
+with the SAT/USD demo, where that atom ratio is also USD cents per BTC. Other
+markets use the same exact integer formula and bind both unit names in the terms.
+The SDK accepts `priceQuoteAtomsPer100MBaseAtoms` to make this basis explicit;
+the older `priceCentsPerBtc` convenience input requires a `sat` base.
+
 The terms hash is:
 
 ```text

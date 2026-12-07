@@ -494,8 +494,9 @@ describe("trade start API", () => {
       .not.toContain(session.privateState.nostrPrivateKey);
   });
 
-  it("rejects a custom msat market before network or funding work", () => {
-    expect(() => options({ market: { ...market, baseUnit: "msat" } })).toThrow("SAT/USD trades only");
+  it("allows other canonical market units and rejects malformed currency identifiers", () => {
+    expect(() => options({ market: { ...market, baseUnit: "msat", quoteUnit: "eur" } })).not.toThrow();
+    expect(() => options({ market: { ...market, baseUnit: "msat/usd" } })).toThrow("canonical Cashu units");
   });
 
   it("holds the funding operation lock until the admitted session is durable", async () => {

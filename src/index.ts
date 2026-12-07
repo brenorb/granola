@@ -38,6 +38,8 @@ export {
 } from "./api/public-functions.js";
 export type {
   ExactMarket,
+  CreateOrderInput,
+  OrderPriceInput,
   ExecutionCondition,
   OrderBook,
   OrderRecord,

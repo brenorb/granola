@@ -35,12 +35,45 @@ describe("Granola order model", () => {
     state.requested.acceptable_mints = input.requested.acceptableMints;
     await expect(eligibleMarketIds(state)).rejects.toThrow("Resource limit");
   });
-  it.each(["msat", "btc"])("rejects %s base amounts before applying satoshi price arithmetic", baseUnit => {
+  it.each(["msat", "btc"])("requires an explicit atom price instead of interpreting %s amounts as satoshis", baseUnit => {
     expect(() => createOrderState({
       orderId: askOne, createdAt: 1_700_000_000, side: "sell", baseUnit, quoteUnit: "usd",
       offered: { unit: baseUnit, mint: testnut }, requested: { unit: "usd", acceptableMints: [nofee] },
       amount: "100000000", priceCentsPerBtc: "5000000"
-    })).toThrow("SAT/USD trades only");
+    })).toThrow("explicit quote-atom price");
+  });
+
+  it.each(["msat", "btc", "eur", "usd", "usdt"])("supports a %s base market with an explicit quote-atom price", async baseUnit => {
+    const quoteUnit = baseUnit === "usd" ? "eur" : "usd";
+    const state = createOrderState({ orderId: askOne, createdAt: 1_700_000_000, side: "sell",
+      baseUnit, quoteUnit, offered: { unit: baseUnit, mint: testnut },
+      requested: { unit: quoteUnit, acceptableMints: [nofee] }, amount: "200",
+      priceQuoteAtomsPer100MBaseAtoms: "200000000" });
+    expect(quoteAmountForSettlement(state.original_amount, state.price_cents_per_btc)).toBe("400");
+    expect(state.price_cents_per_btc).toBe("200000000");
+    expect(await eligibleMarketIds(state)).toEqual([await marketId({ baseUnit, baseMint: testnut, quoteUnit, quoteMint: nofee })]);
+  });
+
+  it("rejects ambiguous legacy and generic price inputs", () => {
+    const input = { orderId: askOne, createdAt: 1_700_000_000, side: "sell" as const,
+      baseUnit: "sat", quoteUnit: "usd", offered: { unit: "sat", mint: testnut },
+      requested: { unit: "usd", acceptableMints: [nofee] }, amount: "200",
+      priceQuoteAtomsPer100MBaseAtoms: "200000000" };
+    expect(() => createOrderState({ ...input, priceCentsPerBtc: "300000000" } as unknown as Parameters<typeof createOrderState>[0]))
+      .toThrow("exactly one price");
+  });
+
+  it("prices MSAT/USD and fiat pairs in explicit mint atoms rather than assuming every base is satoshis", () => {
+    const msat = createOrderState({ orderId: askOne, createdAt: 1_700_000_000, side: "sell",
+      baseUnit: "msat", quoteUnit: "usd", offered: { unit: "msat", mint: testnut },
+      requested: { unit: "usd", acceptableMints: [nofee] }, amount: "100000000",
+      priceQuoteAtomsPer100MBaseAtoms: "5000" }); // 0.001 BTC at 50,000 USD/BTC = 50 USD.
+    expect(quoteAmountForSettlement(msat.original_amount, msat.price_cents_per_btc)).toBe("5000");
+    const fiat = createOrderState({ orderId: bidOne, createdAt: 1_700_000_000, side: "sell",
+      baseUnit: "eur", quoteUnit: "usd", offered: { unit: "eur", mint: testnut },
+      requested: { unit: "usd", acceptableMints: [nofee] }, amount: "200",
+      priceQuoteAtomsPer100MBaseAtoms: "125000000" }); // 200 euro cents at 1.25 USD/EUR.
+    expect(quoteAmountForSettlement(fiat.original_amount, fiat.price_cents_per_btc)).toBe("250");
   });
 
   it.each([8_640_000_000_001, Number.MAX_SAFE_INTEGER])("rejects expiry outside JavaScript's supported dates (%s)", expiresAt => {

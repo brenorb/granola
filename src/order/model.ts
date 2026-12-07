@@ -1,6 +1,6 @@
 import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
 import { normalizeMintUrl } from "../core/wallet.js";
-import { assertSupportedTradeUnits } from "../core/market.js";
+import { assertCanonicalTradeUnits } from "../core/market.js";
 
 export type OrderSide = "buy" | "sell";
 export type ExecutionCondition = "all_or_none" | "partial";
@@ -52,7 +52,12 @@ export interface OrderState {
   reservation: ReservationState | null;
 }
 
-export interface CreateOrderInput {
+/** Raw mint-unit amounts; the fixed price scale is independent of currency precision. */
+export type OrderPriceInput =
+  | { priceQuoteAtomsPer100MBaseAtoms: string; priceCentsPerBtc?: never }
+  | { priceCentsPerBtc: string; priceQuoteAtomsPer100MBaseAtoms?: never };
+
+export type CreateOrderInput = OrderPriceInput & {
   orderId: string;
   createdAt: number;
   expiresAt?: number;
@@ -62,7 +67,6 @@ export interface CreateOrderInput {
   offered: { unit: string; mint: string };
   requested: { unit: string; acceptableMints: string[] };
   amount: string;
-  priceCentsPerBtc: string;
   execution?: ExecutionCondition;
   minimumFillAmount?: string;
 }
@@ -166,20 +170,21 @@ function integer(value: string, label: string, allowZero = false): bigint {
   return BigInt(value);
 }
 
-function canonicalPriceCentsPerBtc(value: string): string {
-  return integer(value, "Price cents per BTC").toString();
+function canonicalScaledPrice(value: string): string {
+  return integer(value, "Scaled price").toString();
 }
 
 /**
- * Convert SAT and cents-per-BTC integers into whole quote cents. For positive
- * BigInts, `/` truncates the fractional remainder like Python's `//`.
+ * Quote atoms = floor(base atoms * scaled quote price / 100_000_000).
+ * This denominator is a fixed-point price scale, not inferred asset precision.
+ * For SAT/USD, the numerator is also conventionally USD cents per BTC.
  */
 export function quoteAmountForSettlement(
   baseAmount: string,
-  priceCentsPerBtc: string
+  priceQuoteAtomsPer100MBaseAtoms: string
 ): string {
   const base = integer(baseAmount, "Base amount");
-  const price = BigInt(canonicalPriceCentsPerBtc(priceCentsPerBtc));
+  const price = BigInt(canonicalScaledPrice(priceQuoteAtomsPer100MBaseAtoms));
   const quote = (base * price) / 100_000_000n;
   if (quote.toString().length > RESOURCE_LIMITS.integerDigits) throw new ResourceLimitError();
   if (quote === 0n) {
@@ -190,6 +195,17 @@ export function quoteAmountForSettlement(
 
 export function isSupportedOrderTimestamp(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000;
+}
+
+export function resolveOrderPrice(input: OrderPriceInput, baseUnit: string): string {
+  if (input.priceQuoteAtomsPer100MBaseAtoms !== undefined) {
+    if (input.priceCentsPerBtc !== undefined) throw new Error("Specify exactly one price representation");
+    return canonicalScaledPrice(input.priceQuoteAtomsPer100MBaseAtoms);
+  }
+  // Do not silently interpret a BTC-named convenience price using another base
+  // unit's precision. Wire prices always have the explicit fixed scale above.
+  if (baseUnit !== "sat") throw new Error("Use an explicit quote-atom price when the base unit is not sat");
+  return canonicalScaledPrice(input.priceCentsPerBtc);
 }
 
 export function isAvailableOrderState(state: OrderState): boolean {
@@ -209,7 +225,7 @@ export function createOrderState(input: CreateOrderInput): OrderState {
   }
   const baseUnit = canonicalUnit(input.baseUnit);
   const quoteUnit = canonicalUnit(input.quoteUnit);
-  assertSupportedTradeUnits(baseUnit, quoteUnit);
+  assertCanonicalTradeUnits(baseUnit, quoteUnit);
   const offeredUnit = canonicalUnit(input.offered.unit);
   const requestedUnit = canonicalUnit(input.requested.unit);
   if (baseUnit === quoteUnit) throw new Error("Base and quote units must differ");
@@ -228,7 +244,7 @@ export function createOrderState(input: CreateOrderInput): OrderState {
     throw new Error("Order expiry must be after creation and within the supported date range");
   }
   const amount = integer(input.amount, "Order amount");
-  const priceCentsPerBtc = canonicalPriceCentsPerBtc(input.priceCentsPerBtc);
+  const priceCentsPerBtc = resolveOrderPrice(input, baseUnit);
   quoteAmountForSettlement(amount.toString(), priceCentsPerBtc);
 
   const execution = input.execution ?? "all_or_none";
@@ -399,7 +415,7 @@ export function releaseOrder(state: OrderState, input: ReleaseOrderInput): Order
 }
 
 function marketPreimage(market: ExactMarket): string {
-  assertSupportedTradeUnits(market.baseUnit, market.quoteUnit);
+  assertCanonicalTradeUnits(market.baseUnit, market.quoteUnit);
   return [
     "granola-market-v1",
     canonicalUnit(market.baseUnit),
