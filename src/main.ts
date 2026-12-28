@@ -22,6 +22,8 @@ import { assertOrderFunding } from "./order/funding.js";
 import type { OrderRecord } from "./order/model.js";
 import { NostrOrderService } from "./order/service.js";
 import { MakerIdentity } from "./nostr/identity.js";
+import { ProfileIdentity } from "./nostr/profile-identity.js";
+import { renderProfileIdentity } from "./ui/profile-identity.js";
 import { RelayClient } from "./nostr/relay.js";
 import { OrderOutboxRepository } from "./storage/order-outbox.js";
 import { IndexedDbStorageDriver, WalletRepository } from "./storage/wallet-repository.js";
@@ -62,6 +64,7 @@ const walletRepository = new WalletRepository(driver);
 const cashu = new CashuClient();
 const api = new GranolaApi(walletRepository, new QuoteRepository(driver), cashu);
 const makerIdentity = new MakerIdentity(driver, locked);
+const profileIdentity = new ProfileIdentity(driver, locked);
 const relayClient = new RelayClient();
 const orderService = new NostrOrderService(makerIdentity, relayClient, undefined, [TRADE_INBOX_RELAY]);
 const orderOutbox = new OrderOutboxRepository(driver, outboxLocked);
@@ -541,6 +544,11 @@ if (requestedAgentRun !== null) runAgentSettlement(requestedAgentRun);
 byId("profile-label").textContent = profile === "default"
   ? "Local browser wallet"
   : `Local wallet workspace: ${profile}`;
+const profileNpub = byId("profile-npub");
+driver.invalidationSignal.addEventListener("abort", () => renderProfileIdentity(profileNpub, null), { once: true });
+void profileIdentity.publicKey().then(publicKey => {
+  if (!driver.invalidationSignal.aborted) renderProfileIdentity(profileNpub, nip19.npubEncode(publicKey));
+}).catch(() => renderProfileIdentity(profileNpub, null));
 const refreshButton = byId<HTMLButtonElement>("refresh");
 refreshButton.addEventListener("click", () => {
   void withButtonFeedback(refreshButton, "Refreshing…", () => refresh())

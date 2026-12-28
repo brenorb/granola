@@ -29,6 +29,13 @@ button.quiet { background: transparent; box-shadow: none; }
 .environment { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
 .environment i { width: .55rem; height: .55rem; background: var(--acid); border: 1px solid var(--ink); border-radius: 50%; }
 .masthead p { margin: 0; }
+.profile-identity { display: grid; justify-items: end; gap: .35rem; min-width: 0; }
+#profile-npub { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: .5rem; max-width: 100%; }
+button.profile-npub { display: inline-flex; align-items: center; gap: .6rem; padding: .3rem .45rem; font: inherit; letter-spacing: 0; text-transform: none; }
+.profile-npub span { font-size: .6rem; text-transform: uppercase; }
+.profile-copy-feedback { font-size: .6rem; letter-spacing: 0; text-transform: none; }
+.profile-npub-fallback { width: min(100%, 26rem); min-width: 0; font: .7rem "Courier New", monospace; }
+
 
 main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(1rem,4vw,4rem) 5rem; }
 .hero { display: grid; grid-template-columns: 1.2fr .8fr; column-gap: 4rem; padding: clamp(4rem,9vw,9rem) 0 clamp(3rem,7vw,7rem); border-bottom: 1px solid var(--ink); }
@@ -265,6 +272,8 @@ code { font-family: "Courier New", monospace; }
   .masthead { flex-wrap: wrap; gap: .7rem 1.5rem; }
   .environment { margin-left: auto; }
   .masthead p { width: 100%; }
+  .profile-identity { width: 100%; justify-items: start; }
+  #profile-npub { justify-content: start; }
   .hero { display: block; }
   .lede { margin-top: 2rem; }
   .work-grid { grid-template-columns: 1fr; }

@@ -82,6 +82,21 @@ and the methods that can return bearer material.
 
 Production builds use `npm run build` and write the static site to `dist/`.
 
+### Header profile npub
+
+The header shows a compact, copyable npub for the active local wallet profile.
+It is stable across reloads and isolated between `?wallet=maker` and
+`?wallet=taker` (both profiles still support maker and taker on the same page).
+Its secret is stored through the existing encrypted IndexedDB driver; only the
+public NIP-19 npub reaches the header or clipboard. A denied clipboard operation
+reveals a selectable public value for manual copying.
+
+This is a local profile identifier, not the order-authority or reservation inbox
+key. It is not published to relays or included in trade messages. Orders and
+reservations retain their independent keys from ADR 0003. Resetting the full
+browser profile creates a new identifier; wallet-proof backups do not export this
+profile identity.
+
 ## What the protocol treats as authoritative
 
 - Public Nostr events advertise orders and support rendezvous; they do not
