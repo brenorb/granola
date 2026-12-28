@@ -210,7 +210,7 @@ const refreshOrderBook = coalesceRefresh(async () => {
     });
     hasOrderBook = true;
   } catch (error) {
-    if (!hasOrderBook) renderOrderBook(orderbook, { status: "error", message: messageOf(error) });
+    renderOrderBook(orderbook, { status: "error", message: messageOf(error) });
     throw error;
   }
 });
@@ -296,7 +296,7 @@ function takeOrderFromBook(
     await Promise.all([refreshTrades(), refresh()]);
     report(`Swap filled after ${result.checkpoints.length} verified actions`);
     void refreshOrderBook().catch(() => {
-      report("Swap filled; order book refresh will retry automatically");
+      report("Swap filled. Select Refresh orders to retry.");
     });
   };
   const request = button

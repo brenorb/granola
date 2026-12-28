@@ -26,7 +26,15 @@ export interface RelayPoolPort {
   ensureRelay(
     url: string,
     options?: { connectionTimeout?: number }
-  ): Promise<{ publish(event: NostrEvent): Promise<string> }>;
+  ): Promise<{
+    publish(event: NostrEvent): Promise<string>;
+    subscribe(filters: Filter[], callbacks: {
+      onevent(event: NostrEvent): void;
+      oneose(): void;
+      onclose(reason: string): void;
+      eoseTimeout: number;
+    }): { close(): void };
+  }>;
   querySync(
     relays: string[],
     filter: Record<string, unknown>,
@@ -124,11 +132,42 @@ export class RelayClient {
       since,
       limit: 500
     };
-    const events = await this.pool.querySync(
-      this.relays,
-      filter as Record<string, unknown>,
-      { maxWait: this.maxWait }
-    );
+    // querySync resolves to [] even if every connection fails. Only a
+    // completed subscription can distinguish an empty market from an outage.
+    const events: NostrEvent[] = [];
+    const responses = await Promise.allSettled(this.relays.map(async url => {
+      const relay = await this.pool.ensureRelay(url, { connectionTimeout: this.maxWait });
+      await new Promise<void>((resolve, reject) => {
+        // nostr-tools also calls oneose on its own timeout. Expire first
+        // so a silent relay cannot be mistaken for a completed response.
+        let done = false;
+        const sub = relay.subscribe([filter], {
+          eoseTimeout: this.maxWait + 1000,
+          onevent: event => { if (!done) events.push(event); },
+          oneose: () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve();
+            sub.close();
+          },
+          onclose: () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            reject(new Error("Relay closed before end of stored events"));
+          }
+        });
+        const timer = setTimeout(() => {
+          done = true;
+          reject(new Error("Order query timed out"));
+          sub.close();
+        }, this.maxWait);
+      });
+    }));
+    if (!responses.some(response => response.status === "fulfilled")) {
+      throw new Error("No relay completed the order book request. Try Refresh orders.");
+    }
     return uniqueEvents(events);
   }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { NostrEvent } from "../order/events.js";
 import { LOCAL_MESH_RELAY, PUBLIC_RELAYS, RelayClient, type RelayPoolPort } from "./relay.js";
@@ -18,8 +18,24 @@ class FakePool implements RelayPoolPort {
   destroyed = false;
   readonly queries: Array<{ relays: string[]; filter: Record<string, unknown>; maxWait: number }> = [];
 
-  async ensureRelay(url: string): Promise<{ publish(event: NostrEvent): Promise<string> }> {
+  mode: "events" | "silent" | "closed" | "empty" = "events";
+  close = vi.fn();
+  async ensureRelay(url: string, options?: { connectionTimeout?: number }): ReturnType<RelayPoolPort["ensureRelay"]> {
+    if (url.includes("down")) throw new Error("offline");
     return {
+      subscribe: ([filter], callbacks) => {
+        this.queries.push({ relays: [url], filter: filter!, maxWait: options!.connectionTimeout! });
+        queueMicrotask(() => {
+          if (this.mode === "closed") return callbacks.onclose("disconnected");
+          if (this.mode === "silent") return;
+          if (this.mode === "events") {
+            callbacks.onevent(EVENT);
+            callbacks.onevent(EVENT);
+          }
+          callbacks.oneose();
+        });
+        return { close: this.close };
+      },
       publish: async () => {
         if (url.includes("two")) throw new Error("blocked");
         return "stored";
@@ -86,6 +102,26 @@ describe("relay client", () => {
       },
       maxWait: 3210
     }]);
+  });
+
+  it("distinguishes an empty reply from complete relay failure", async () => {
+    const pool = new FakePool();
+    const client = new RelayClient({ relays: ["wss://down.example", "wss://one.example"], pool });
+    pool.mode = "empty";
+    await expect(client.queryProjections("d".repeat(64), 0)).resolves.toEqual([]);
+    expect(pool.close).toHaveBeenCalledOnce();
+    pool.mode = "closed";
+    await expect(client.queryProjections("d".repeat(64), 0)).rejects.toThrow("No relay completed");
+    pool.mode = "events";
+    await expect(client.queryProjections("d".repeat(64), 0)).resolves.toEqual([EVENT]);
+  });
+
+  it("closes a silent subscription at the deadline", async () => {
+    const pool = new FakePool();
+    pool.mode = "silent";
+    const client = new RelayClient({ relays: ["wss://one.example"], pool, maxWait: 10 });
+    await expect(client.queryProjections("d".repeat(64), 0)).rejects.toThrow("No relay completed");
+    expect(pool.close).toHaveBeenCalledOnce();
   });
 
   it("verifies publication readback independently on each relay", async () => {

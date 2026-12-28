@@ -261,7 +261,7 @@ function renderSideTable(
   const headers = element("tr");
   for (const headerLabel of [
     `Limit (${priceLabel(market)})`,
-    "Left",
+    `Left (${market.baseUnit.toUpperCase()})`,
     "Trade"
   ]) {
     const header = element("th", headerLabel);
@@ -274,6 +274,14 @@ function renderSideTable(
   const body = element("tbody");
   body.className = `orderbook-${label.toLowerCase()}`;
   body.setAttribute("aria-label", label);
+  if (orders.length === 0) {
+    const row = element("tr");
+    const cell = element("td", `No open ${label.toLowerCase()}`);
+    cell.colSpan = 3;
+    cell.className = "orderbook-empty";
+    row.append(cell);
+    body.append(row);
+  }
   const overflowRows: HTMLTableRowElement[] = [];
   orders.forEach((order, index) => {
     const previous = rows.get(order.eventId);
@@ -334,12 +342,7 @@ function renderSideTable(
 
 function renderReady(root: HTMLElement, book: OrderBook, options: OrderBookRenderOptions, rows: Map<string, HTMLTableRowElement>): void {
   if (book.asks.length === 0 && book.bids.length === 0) {
-    const empty = element("div");
-    empty.className = "empty-state";
-    empty.append(element("h2", "No open orders for this issuer pair"));
-    empty.append(element("p", "The book will update when verified makers publish orders."));
-    root.append(empty);
-    return;
+    root.append(element("p", "No open orders for this issuer pair."));
   }
 
   const frame = element("div");
@@ -364,6 +367,13 @@ export function renderOrderBook(
   state: OrderBookRenderState,
   options: OrderBookRenderOptions = {}
 ): void {
+  if (state.status === "error" && root.querySelector(".orderbook-frame")) {
+    const warning = root.querySelector("[role=alert]") ?? element("p");
+    warning.setAttribute("role", "alert");
+    warning.textContent = `Showing the last snapshot. Orders may be out of date. ${state.message}`;
+    root.prepend(warning);
+    return;
+  }
   const previous = previousOptions.get(root);
   const rows = new Map<string, HTMLTableRowElement>();
   if (previous?.onTake === options.onTake && previous?.onCancel === options.onCancel) {
