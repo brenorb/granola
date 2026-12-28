@@ -56,6 +56,11 @@ can sign and publish limit orders priced in integer cents per BTC through the
 UI or agent API. Quote settlement truncates to whole cents without changing
 the requested SAT amount.
 
+The landing view keeps asks and bids visible even when one or both sides are
+empty. Open the info button on an order to see its execution condition and
+expiry. If no relay completes a query, the page warns that the last snapshot
+may be stale. Use **Refresh orders** to retry.
+
 ```bash
 npm ci
 npm test

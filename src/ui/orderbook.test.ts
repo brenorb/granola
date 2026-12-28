@@ -259,6 +259,31 @@ describe("order-book presentation", () => {
     expect(root.getAttribute("aria-busy")).toBe("false");
     expect(root.getAttribute("role")).toBeNull();
     expect(root.textContent).toContain("No open orders for this issuer pair");
-    expect(root.querySelector("table")).toBeNull();
+    expect(root.querySelector(".orderbook-asks")?.textContent).toContain("No open asks");
+    expect(root.querySelector(".orderbook-bids")?.textContent).toContain("No open bids");
+    expect(root.querySelector("[data-take-order]")).toBeNull();
+  });
+
+  it("keeps the last snapshot during an outage and clears its warning on recovery", async () => {
+    const root = document.createElement("section");
+    const ask = record(askLow, "sell", "5050000");
+    const book = await buildOrderBook([ask], market, 1_700_000_100);
+    renderOrderBook(root, { status: "ready", book });
+    const input = root.querySelector("input")!;
+    input.value = "75";
+    expect(root.querySelector(".orderbook-bids")?.textContent).toContain("No open bids");
+    expect(root.querySelector(".orderbook-asks")?.textContent).not.toContain("No open asks");
+    expect(root.querySelector("[data-order-info]")?.textContent).toContain(
+      new Date(ask.state.expires_at * 1000).toISOString()
+    );
+    for (const message of ["Timeout", "Disconnected"]) {
+      renderOrderBook(root, { status: "error", message });
+    }
+    expect(root.querySelectorAll("[role=alert]")).toHaveLength(1);
+    expect(root.querySelector("[role=alert]")?.textContent).toMatch(/out of date.*Disconnected/);
+    expect(root.querySelector("input")?.value).toBe("75");
+    renderOrderBook(root, { status: "ready", book });
+    expect(root.querySelector("[role=alert]")).toBeNull();
+    expect(root.querySelector("input")).toBe(input);
   });
 });
