@@ -1,3 +1,4 @@
+import { publicOrderVerifier } from "./public-order-verifier.js";
 import { AbstractSimplePool } from "nostr-tools/abstract-pool";
 import { verifyEvent, type Event, type VerifiedEvent } from "nostr-tools/pure";
 import { withDeadline } from "../core/deadline.js";
@@ -27,7 +28,7 @@ let activeQueries = 0;
 export class BoundedRelayPool implements RelayPoolPort {
   private readonly pool: PublicRelayPool;
   constructor(pool?: PublicRelayPool, socket?: typeof WebSocket) {
-    this.pool = pool ?? new AbstractSimplePool({ verifyEvent: verifyBoundedEvent,
+    this.pool = pool ?? new AbstractSimplePool({ verifyEvent: publicOrderVerifier(),
       websocketImplementation: boundedWebSocketImplementation(socket), enableReconnect: false, maxWaitForConnection: 5000 });
   }
   ensureRelay(url: string, options: { connectionTimeout?: number } = {}): Promise<PublicRelayConnection> {

@@ -186,7 +186,16 @@ function parseCanonicalState(value: unknown): OrderState {
     remaining_amount: remaining,
     reserved_amount: reserved,
     status: input.status,
-    reservation
+    // Reconstruct this nested object too. Passing it through would make extra
+    // fields compare equal below and allow private metadata into public events.
+    reservation: reservation && {
+      id: reservation.id,
+      amount: reservation.amount,
+      accepted_at: reservation.accepted_at,
+      expires_at: reservation.expires_at,
+      proposal_event_id: reservation.proposal_event_id,
+      taker_commitment: reservation.taker_commitment
+    }
   };
   if (canonicalJson(value) !== canonicalJson(state)) {
     throw new Error("Projection order state must be canonical");

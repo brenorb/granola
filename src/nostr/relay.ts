@@ -108,11 +108,13 @@ export class RelayClient {
     this.maxWait = options.maxWait ?? 5_000;
   }
 
-  async publish(event: NostrEvent): Promise<RelayReceipt[]> {
+  async publish(event: NostrEvent, beforeSend?: () => void): Promise<RelayReceipt[]> {
     return Promise.all(this.relays.map(async (relay): Promise<RelayReceipt> => {
       try {
-        await withDeadline(async () => {
+        await withDeadline(async signal => {
           const connection = await this.pool.ensureRelay(relay, { connectionTimeout: this.maxWait });
+          signal.throwIfAborted();
+          beforeSend?.();
           return connection.publish(event);
         }, this.maxWait, "Relay publication timed out");
         return { relay, ok: true, message: "Relay acknowledged event" };

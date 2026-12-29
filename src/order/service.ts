@@ -1,3 +1,5 @@
+import { samePublicEvent } from "../nostr/public-order-verifier.js";
+import { PendingPublications } from "./pending-publications.js";
 import { verifyEvent } from "nostr-tools/pure";
 
 import type { RelayReceipt } from "../nostr/relay.js";
@@ -32,7 +34,8 @@ export interface OrderSigner {
 }
 
 export interface OrderRelayPort {
-  publish(event: NostrEvent): Promise<RelayReceipt[]>;
+  /** Call beforeSend immediately before each write if dispatch is deferred. */
+  publish(event: NostrEvent, beforeSend?: () => void): Promise<RelayReceipt[]>;
   queryProjections(market: string, since: number): Promise<NostrEvent[]>;
   queryOrder(address: string): Promise<NostrEvent[]>;
 }
@@ -166,13 +169,20 @@ function assertSuccessorState(
   }
 }
 
-function replaceableOrder(events: NostrEvent[]): NostrEvent | undefined {
-  // Callers pass validated projections; revision orders the book, timestamp breaks ties.
-  return [...events].sort((left, right) => {
-    const a = BigInt(JSON.parse(left.content).revision);
-    const b = BigInt(JSON.parse(right.content).revision);
-    return a === b ? right.created_at - left.created_at || left.id.localeCompare(right.id) : a > b ? -1 : 1;
-  })[0];
+interface ValidatedProjection {
+  event: NostrEvent;
+  record: OrderRecord;
+}
+
+const verifySignature = (event: NostrEvent): boolean => verifyEvent(event);
+
+function newest(a: ValidatedProjection, b: ValidatedProjection): ValidatedProjection {
+  if (a === b) return a;
+  const left = BigInt(a.record.state.revision);
+  const right = BigInt(b.record.state.revision);
+  if (left !== right) return left > right ? a : b;
+  if (a.event.created_at !== b.event.created_at) return a.event.created_at > b.event.created_at ? a : b;
+  return a.event.id.localeCompare(b.event.id) <= 0 ? a : b;
 }
 
 /** Reserve a maximum-size event per slot so newer cancellation heads always fit. */
@@ -182,7 +192,8 @@ export const ORDER_HEAD_RETENTION = Object.freeze({
 });
 
 export class NostrOrderService {
-  private readonly knownHeads = new Map<string, { event: NostrEvent; retireAt: number; bytes: number }>();
+  private readonly pending = new PendingPublications();
+  private readonly knownHeads = new Map<string, ValidatedProjection & { retireAt: number; bytes: number }>();
   private knownHeadBytes = 0;
   private cacheNow = 0;
 
@@ -194,33 +205,45 @@ export class NostrOrderService {
   }
 
   private rememberValidatedProjection(event: NostrEvent, record: OrderRecord): void {
+    this.pending.observe(event, record);
     const previous = this.knownHeads.get(record.address);
     const retireAt = Math.max(previous?.retireAt ?? 0, record.state.expires_at);
     if (retireAt <= this.cacheNow) return;
-    const selected = replaceableOrder(previous ? [previous.event, event] : [event])!;
-    const bytes = eventBytes(selected);
+    if (previous && (previous.event === event || newest(previous, { event, record }) === previous)) {
+      previous.retireAt = retireAt;
+      return;
+    }
+    const bytes = eventBytes(event);
     if ((!previous && this.knownHeads.size >= ORDER_HEAD_RETENTION.records) ||
       this.knownHeadBytes - (previous?.bytes ?? 0) + bytes > ORDER_HEAD_RETENTION.bytes) {
       throw new ResourceLimitError();
     }
     this.knownHeadBytes += bytes - (previous?.bytes ?? 0);
-    this.knownHeads.set(record.address, { event: structuredClone(selected), retireAt, bytes });
+    this.knownHeads.set(record.address, { ...structuredClone({ event, record }), retireAt, bytes });
   }
 
-  private async parseProjections(events: NostrEvent[], retained = false): Promise<Array<{
-    event: NostrEvent;
-    record: OrderRecord;
-  } | null>> {
-    const parsed: Array<{ event: NostrEvent; record: OrderRecord } | null> = [];
-    const maxEvents = RESOURCE_LIMITS.queryEvents * (retained ? 2 : 1);
-    if (!Array.isArray(events) || events.length > maxEvents) throw new ResourceLimitError();
-    const budget = new EventCollectionBudget(maxEvents, RESOURCE_LIMITS.queryBytes * (retained ? 2 : 1), false);
+  private rememberActionHead(event: NostrEvent, record: OrderRecord): void {
+    // A full public book must not interrupt recovery or prevent persisting
+    // relay receipts. Existing addresses always have room for a replacement.
+    if (this.knownHeads.has(record.address) || this.knownHeads.size < ORDER_HEAD_RETENTION.records) {
+      this.rememberValidatedProjection(event, record);
+    } else this.pending.observe(event, record);
+  }
+
+  private async parseProjections(
+    events: NostrEvent[], retained?: Map<string, ValidatedProjection>
+  ): Promise<Array<ValidatedProjection | null>> {
+    const parsed: Array<ValidatedProjection | null> = [];
+    if (!Array.isArray(events) || events.length > RESOURCE_LIMITS.queryEvents) throw new ResourceLimitError();
+    const budget = new EventCollectionBudget(RESOURCE_LIMITS.queryEvents, RESOURCE_LIMITS.queryBytes, false);
     // Gate a custom relay's whole result before cloning or signature work.
     for (const event of events) budget.add(event);
     // Bound crypto work from untrusted relay snapshots; retain input order for ties.
     for (let offset = 0; offset < events.length; offset += 32) {
       parsed.push(...await Promise.all(events.slice(offset, offset + 32).map(async event => {
         try {
+          const known = retained?.get(event.id);
+          if (known && samePublicEvent(known.event, event)) return known;
           const snapshot = structuredClone(event);
           return { event: snapshot, record: await parseProjectionEvent(snapshot, this.verify) };
         } catch {
@@ -234,10 +257,25 @@ export class NostrOrderService {
   constructor(
     private readonly signer: OrderSigner,
     private readonly relays: OrderRelayPort,
-    private readonly verify: (event: NostrEvent) => boolean =
-      (event) => verifyEvent(event),
+    verify: (event: NostrEvent) => boolean = verifySignature,
     private readonly inboxRelays: readonly string[] = []
-  ) {}
+  ) {
+    // A policy callback cannot retain or mutate the object we will use.
+    this.verify = verify === verifySignature ? verify : event => verify(structuredClone(event)) === true;
+  }
+
+  private readonly verify: (event: NostrEvent) => boolean;
+
+  // A custom verifier can change policy between reads. Check the winner after
+  // reconciliation so rejecting a retained cancellation cannot revive a stale order.
+  private acceptsPolicy(event: NostrEvent): boolean {
+    if (this.verify === verifySignature) return true;
+    try {
+      return this.verify(event);
+    } catch {
+      return false;
+    }
+  }
 
   async stage(state: OrderState): Promise<StagedOrderPublication> {
     const maker = await this.signer.publicKey(state.order_id);
@@ -260,6 +298,8 @@ export class NostrOrderService {
     previous: NostrEvent,
     createdAt: number
   ): Promise<StagedOrderPublication> {
+    eventBytes(previous);
+    previous = structuredClone(previous);
     const maker = await this.signer.publicKey(state.order_id);
     const previousRecord = await parseProjectionEvent(previous, this.verify);
     if (previousRecord.makerPubkey !== maker) {
@@ -302,56 +342,54 @@ export class NostrOrderService {
     return projection;
   }
 
-  private async assertPublishPosition(
-    entry: OrderOutboxEntry,
-    projection: OrderRecord
-  ): Promise<void> {
-    const current = await this.currentProjection(projection.address);
-    if (current?.event.id === entry.publication.projection.id) return;
-    // A projection is a complete snapshot. A durable successor may overtake an
-    // unpublished reserve, but cannot overwrite a newer/equivocating public head.
-    if (current && ((current.record.state.revision === entry.intent.expectedRevision &&
-      current.event.id !== entry.intent.expectedProjectionId) ||
-      BigInt(current.record.state.revision) >= BigInt(projection.state.revision) ||
-      current.event.created_at >= entry.publication.projection.created_at)) {
-      throw new Error("Staged order projection is stale");
-    }
-  }
-
   async publishNextStage(entry: OrderOutboxEntry): Promise<OrderOutboxEntry> {
-    const projection = await this.validateOutboxEntry(entry);
-    if (entry.status === "acknowledged" || entry.status === "committed") {
-      return structuredClone(entry);
+    // Detach before the first await, including any SDK verification flag.
+    eventBytes(entry.publication.projection);
+    entry = structuredClone(entry);
+    const attempt = this.pending.begin(entry);
+    try {
+      const projection = await this.validateOutboxEntry(entry);
+      if (entry.status === "acknowledged" || entry.status === "committed") {
+        this.rememberActionHead(entry.publication.projection, projection);
+        return entry;
+      }
+      // currentProjection observes the selected head before returning.
+      await this.currentProjection(projection.address);
+      const beforeSend = () => {
+        if (!this.acceptsPolicy(entry.publication.projection)) throw new Error("Publication rejected by verifier");
+        attempt.assertCurrent();
+      };
+      const event = structuredClone(entry.publication.projection);
+      beforeSend();
+      const receipts = await this.relays.publish(event, beforeSend);
+      assertUniqueReceipts(receipts);
+      entry.publication.receipts = mergeReceipts(entry.publication.receipts, receipts);
+      if (accepted(entry.publication.receipts)) {
+        entry.status = "acknowledged";
+        this.rememberActionHead(entry.publication.projection, projection);
+      }
+      return entry;
+    } finally {
+      attempt.finish();
     }
-    await this.assertPublishPosition(entry, projection);
-    const receipts = await this.relays.publish(entry.publication.projection);
-    assertUniqueReceipts(receipts);
-    const publication = {
-      ...structuredClone(entry.publication),
-      receipts: mergeReceipts(entry.publication.receipts, receipts)
-    };
-    return {
-      ...structuredClone(entry),
-      status: accepted(publication.receipts) ? "acknowledged" : "staged",
-      publication
-    };
   }
 
   private async currentProjection(
     address: string
   ): Promise<{ event: NostrEvent; record: OrderRecord } | undefined> {
-    const valid: Array<{ event: NostrEvent; record: OrderRecord }> = [];
-    const known = this.knownHeads.get(address);
-    const candidates = await this.parseProjections([
-      ...this.boundedQuery(await this.relays.queryOrder(address)), ...(known ? [known.event] : [])
-    ], true);
+    const candidates = await this.parseProjections(await this.relays.queryOrder(address));
+    let current: ValidatedProjection | undefined = this.knownHeads.get(address);
     for (const candidate of candidates) {
-      if (candidate?.record.address === address) valid.push(candidate);
+      if (candidate?.record.address !== address) continue;
+      current = current ? newest(current, candidate) : candidate;
     }
-    const current = replaceableOrder(valid.map(({ event }) => event));
-    return current
-      ? valid.find(({ event }) => event.id === current.id)
-      : undefined;
+    // Publication treats absence as permission to proceed. Fail closed here.
+    if (current) {
+      if (!this.acceptsPolicy(current.event)) throw new Error("Order projection rejected by verifier");
+      // Even a failed stale-order check has observed a newer head.
+      this.rememberActionHead(current.event, current.record);
+    }
+    return current;
   }
 
   async loadCurrentProjection(
@@ -409,47 +447,41 @@ export class NostrOrderService {
       this.knownHeads.delete(address); this.knownHeadBytes -= head.bytes;
     }
     const selectedMarket = await marketId(market);
-    const events = [...this.boundedQuery(await this.relays.queryProjections(selectedMarket, 0)),
-      ...Array.from(this.knownHeads.values(), head => head.event)];
+    const events = await this.relays.queryProjections(selectedMarket, 0);
+    const retained = new Map(Array.from(this.knownHeads.values(), head => [head.event.id, head]));
+    const parsed = await this.parseProjections(events, retained);
+    const byAddress = new Map<string, ValidatedProjection>();
     let rejected = 0;
-    const byAddress = new Map<
-      string,
-      Array<{ event: NostrEvent; record: OrderRecord }>
-    >();
-    for (const candidate of await this.parseProjections(events, true)) {
-      if (candidate) {
-        const { event, record } = candidate;
-        const candidates = byAddress.get(record.address) ?? [];
-        candidates.push({ event, record });
-        byAddress.set(record.address, candidates);
-      } else {
-        rejected += 1;
-      }
+    // Include retained cancellations even when the relay omits them or returns an older event.
+    for (const candidate of [...parsed, ...this.knownHeads.values()]) {
+      if (!candidate) { rejected++; continue; }
+      const address = candidate.record.address;
+      const previous = byAddress.get(address);
+      if (previous) rejected++;
+      byAddress.set(address, previous ? newest(previous, candidate) : candidate);
     }
-
     const records: OrderRecord[] = [];
-    for (const candidates of byAddress.values()) {
-      const current = replaceableOrder(candidates.map(({ event }) => event));
-      const selected = current
-        ? candidates.find(({ event }) => event.id === current.id)
-        : undefined;
-      if (selected) {
-        records.push(selected.record);
-        this.rememberValidatedProjection(selected.event, selected.record);
-      }
-      rejected += Math.max(0, candidates.length - 1);
+    for (const candidate of byAddress.values()) {
+      if (!this.acceptsPolicy(candidate.event)) { rejected++; continue; }
+      const { event, record } = candidate;
+      this.rememberValidatedProjection(event, record);
+      // Detach the public row without serializing every retained event again.
+      const state = record.state;
+      records.push({
+        ...record,
+        ...(record.inboxRelays ? { inboxRelays: [...record.inboxRelays] } : {}),
+        state: {
+          ...state,
+          offered: { ...state.offered },
+          requested: { ...state.requested, acceptable_mints: [...state.requested.acceptable_mints] },
+          reservation: state.reservation && { ...state.reservation }
+        }
+      });
     }
     return {
       book: await buildOrderBook(records, market, this.cacheNow),
       rejected
     };
-  }
-
-  private boundedQuery(events: NostrEvent[]): NostrEvent[] {
-    if (!Array.isArray(events) || events.length > RESOURCE_LIMITS.queryEvents) throw new ResourceLimitError();
-    const budget = new EventCollectionBudget(RESOURCE_LIMITS.queryEvents, RESOURCE_LIMITS.queryBytes, false);
-    for (const event of events) budget.add(event);
-    return events;
   }
 }
 

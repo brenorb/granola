@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import orderSchema from "../../schemas/order-v1.json";
 import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
 
 import {
@@ -6,7 +7,7 @@ import {
   parseProjectionEvent,
   type NostrEvent
 } from "./events.js";
-import { createOrderState, reserveOrder } from "./model.js";
+import { createOrderState, marketId, reserveOrder } from "./model.js";
 
 const maker = "a".repeat(64);
 const signature = "b".repeat(128);
@@ -33,7 +34,7 @@ function open() {
 async function signed(
   state = open(),
   id = "c".repeat(64),
-  createdAt = state.created_at
+  createdAt = state.reservation?.accepted_at ?? state.created_at
 ): Promise<NostrEvent> {
   return {
     ...await createProjectionTemplate(state, maker, createdAt),
@@ -70,19 +71,25 @@ describe("order projection events", () => {
     await expect(parseProjectionEvent(projection, () => false)).rejects.toThrow(/signature/i);
   });
 
-  it("publishes the complete v1 state in one parameterized replaceable event", async () => {
+  it.each([{ inbox: [] }, { inbox: ["wss://inbox.example"] }])("publishes only v1 tags with inbox $inbox", async ({ inbox }) => {
     const state = open();
-    const projection = await createProjectionTemplate(state, maker);
+    const projection = await createProjectionTemplate(state, maker, state.created_at, inbox);
+    const market = await marketId({ baseUnit: "sat", quoteUnit: "usd",
+      baseMint: "https://mint.example", quoteMint: "https://quote.example" });
 
     expect(projection.kind).toBe(30078);
-    expect(projection.tags).toEqual(expect.arrayContaining([
+    const expectedTags = [
       ["d", `granola:order:v1:${orderId}`],
       ["t", "granola-order"],
       ["v", "1"],
       ["s", "open"],
-      ["side", "sell"]
-    ]));
-    expect(projection.tags.some((tag) => tag[0] === "e")).toBe(false);
+      ["side", "sell"],
+      ...inbox.map(relay => ["inbox", relay]),
+      ["m", market],
+      ["expiration", String(state.expires_at)]
+    ];
+    expect(projection.tags).toHaveLength(expectedTags.length);
+    expect(projection.tags).toEqual(expect.arrayContaining(expectedTags));
     expect(JSON.parse(projection.content)).toEqual(state);
     expect(JSON.parse(projection.content)).not.toHaveProperty("head");
   });
@@ -106,9 +113,8 @@ describe("order projection events", () => {
     }
   });
 
-  it("keeps the same d tag while event ID and revision change", async () => {
-    const initial = await signed();
-    const reservedState = reserveOrder(open(), {
+  function reservedOrder() {
+    return reserveOrder(open(), {
       reservationId: "22222222-2222-4222-8222-222222222222",
       amount: "100",
       acceptedAt: 1_700_000_001,
@@ -116,6 +122,28 @@ describe("order projection events", () => {
       proposalEventId: "d".repeat(64),
       takerCommitment: "e".repeat(64)
     });
+  }
+
+  it("limits public fields to the order schema, including nested reservation data", async () => {
+    const state = JSON.parse((await signed(reservedOrder())).content);
+    expect(Object.keys(state).sort()).toEqual([...orderSchema.required].sort());
+    expect(Object.keys(state.offered).sort()).toEqual([...orderSchema.$defs.asset.required].sort());
+    expect(Object.keys(state.requested).sort()).toEqual([...orderSchema.properties.requested.required].sort());
+    expect(Object.keys(state.reservation).sort()).toEqual([...orderSchema.$defs.reservation.required].sort());
+  });
+
+  it("rejects extra reservation metadata on both publication and ingestion", async () => {
+    const state = reservedOrder();
+    const valid = await signed(state);
+    Object.assign(state.reservation!, { privateNote: "synthetic" });
+    await expect(createProjectionTemplate(state, maker, valid.created_at)).rejects.toThrow(/canonical/i);
+    await expect(parseProjectionEvent({ ...valid, content: JSON.stringify(state) }, () => true))
+      .rejects.toThrow(/canonical/i);
+  });
+
+  it("keeps the same d tag while event ID and revision change", async () => {
+    const initial = await signed();
+    const reservedState = reservedOrder();
     const reserved = await signed(
       reservedState,
       "f".repeat(64),

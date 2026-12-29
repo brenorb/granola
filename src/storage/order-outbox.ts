@@ -1,3 +1,4 @@
+import { publicOrderVerifier } from "../nostr/public-order-verifier.js";
 import { CANONICAL_INTEGER_TEXT, RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes } from "../core/resource-limits.js";
 import { withStorageLock } from "./mutation-lock.js";
 import { eventBytes } from "../nostr/event-budget.js";
@@ -319,7 +320,7 @@ export class OrderOutboxRepository implements OrderOutboxPort {
     private readonly driver: StorageDriver,
     private readonly runExclusive: OrderOutboxExclusiveRunner = withoutCrossTabLock,
     private readonly verify: (event: StagedOrderPublication["projection"]) => boolean =
-      (event) => verifyEvent(event)
+      publicOrderVerifier("outbox")
   ) {}
 
   private mutate<T>(action: () => Promise<T>): Promise<T> {

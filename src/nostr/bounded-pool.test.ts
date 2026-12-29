@@ -1,4 +1,5 @@
-import { finalizeEvent } from "nostr-tools/pure";
+import { publicOrderVerifier } from "./public-order-verifier.js";
+import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TestWebSocket } from "../../tests/helpers/websocket.js";
 import { RESOURCE_LIMITS, ResourceLimitError } from "../core/resource-limits.js";
@@ -10,6 +11,24 @@ const event: NostrEvent = { id: "12".repeat(32), pubkey: "34".repeat(32), sig: "
   created_at: 1_800_000_000, tags: [], content: "offline-public-order-marker" };
 
 describe("bounded public relay queries", () => {
+  it("never trusts a reused ID or a mutable SDK flag for changed public orders", () => {
+    const verify = publicOrderVerifier();
+    const key = generateSecretKey();
+    const signed = finalizeEvent({ kind: 30078, created_at: 1_800_000_000,
+      tags: [["d", "example"], ["s", "open"]], content: "offline" }, key);
+    const oversized = finalizeEvent({ kind: 30078, created_at: signed.created_at,
+      tags: [], content: "x".repeat(RESOURCE_LIMITS.eventContentBytes + 1) }, key);
+    key.fill(0);
+    expect(verify(oversized)).toBe(false);
+    expect(publicOrderVerifier("outbox")(oversized)).toBe(true);
+    expect(verify(signed)).toBe(true);
+    for (const change of [
+      { kind: 1 }, { content: "changed" }, { tags: [...signed.tags].reverse() }, { tags: [["d", "example"], ["s", "filled"]] },
+      { sig: "f".repeat(128) }, { pubkey: "a".repeat(64) }, { created_at: signed.created_at + 1 }
+    ]) expect(verify({ ...signed, ...change })).toBe(false);
+    expect(verify(structuredClone(signed))).toBe(true);
+  });
+
   it("rejects overflow rather than returning a misleading partial snapshot and closes every subscription", async () => {
     const close = vi.fn();
     const connection: PublicRelayConnection = { publish: vi.fn(), subscribe: (_filters, callbacks) => {

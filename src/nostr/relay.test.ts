@@ -43,6 +43,29 @@ class FakePool implements RelayPoolPort {
 }
 
 describe("relay client", () => {
+  it("rechecks publication permission separately when each relay connects", async () => {
+    const pool = new FakePool();
+    const sent: string[] = [];
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    pool.ensureRelay = async url => {
+      if (url === "wss://two.example") await slow;
+      return { publish: async () => { sent.push(url); return "stored"; } };
+    };
+    const client = new RelayClient({ pool, relays: ["wss://one.example", "wss://two.example"] });
+    let current = true;
+    try {
+      const pending = client.publish(EVENT, () => {
+        if (!current) throw new Error("Staged order projection is stale");
+      });
+      await vi.waitFor(() => expect(sent).toEqual(["wss://one.example"]));
+      current = false;
+      release();
+      expect((await pending).map(receipt => receipt.ok)).toEqual([true, false]);
+      expect(sent).toEqual(["wss://one.example"]);
+    } finally { release(); client.dispose(); }
+  });
+
   it("never returns remote ACK or rejection strings in public receipts", async () => {
     const marker = "offline-relay-private-sentinel";
     const pool = new FakePool();
@@ -60,12 +83,17 @@ describe("relay client", () => {
   it("bounds a publication even if its connection ignores the pool deadline", async () => {
     vi.useFakeTimers();
     const pool = new FakePool();
-    pool.ensureRelay = () => new Promise(() => undefined);
+    let release!: () => void;
+    const send = vi.fn(async () => "stored");
+    pool.ensureRelay = () => new Promise(resolve => { release = () => resolve({ publish: send }); });
     const client = new RelayClient({ pool, relays: ["wss://one.example"], maxWait: 20 });
     try {
       const pending = client.publish(EVENT);
       await vi.advanceTimersByTimeAsync(20);
       expect(await pending).toEqual([{ relay: "wss://one.example", ok: false, message: "Relay publication timed out" }]);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(send).not.toHaveBeenCalled();
     } finally { client.dispose(); vi.useRealTimers(); }
   });
   it("includes and accepts the local mesh relay", () => {

@@ -34,6 +34,8 @@ export class ResourceLimitError extends Error {
 const utf8 = new TextEncoder();
 export function boundedTextBytes(value: string, maxBytes: number): number {
   if (value.length > maxBytes) throw new ResourceLimitError();
+  // IDs, URLs and most protocol fields are ASCII. Avoid allocating a byte array for each.
+  if (!/[^\x00-\x7f]/.test(value)) return value.length;
   const bytes = utf8.encode(value).length;
   if (bytes > maxBytes) throw new ResourceLimitError();
   return bytes;
