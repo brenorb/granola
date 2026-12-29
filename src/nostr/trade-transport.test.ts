@@ -153,6 +153,7 @@ describe("Nostr trade transport", () => {
     expect(port.queries).toHaveLength(0);
   });
 
+  // The event limit requires signing and verifying 512 distinct events on shared CI workers.
   it.each(["events", "bytes", "recipients"] as const)("bounds aggregate buffered %s and falls back without a missing notification", async limit => {
     const port = new MemoryInboxPort();
     const transport = new NostrTradeTransport(port, discovery, inboxes, () => now, probeEvidence());
@@ -180,7 +181,7 @@ describe("Nostr trade transport", () => {
     transport.bufferLiveEvent(recipient, next);
     expect((await transport.read(recipient, key(1), now - 60)).map(value => value.id)).toEqual([next.id]);
     expect(port.queries).toHaveLength(0);
-  });
+  }, 15_000);
 
   it("verifies a fresh snapshot before deduplication even when an event carries the SDK verification flag", async () => {
     const port = new MemoryInboxPort();

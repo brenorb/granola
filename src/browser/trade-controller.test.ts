@@ -245,8 +245,9 @@ function setup(options: {
     inboxPort: {} as BrowserTradeControllerOptions["inboxPort"],
     inboxRelay: "wss://inbox.example",
     makerIdentity: {
-      publicKey: vi.fn(async () => getPublicKey(makerKey)),
-      listOrderIds: vi.fn(async () => options.makerOrderIds ?? ["11111111-1111-4111-8111-111111111111"]),
+      listOrderAuthorities: vi.fn(async () => new Map(
+        (options.makerOrderIds ?? ["11111111-1111-4111-8111-111111111111"]).map(id => [id, getPublicKey(makerKey)])
+      )),
       useOrderSecretKey: vi.fn(async (orderId, action) => {
         expect(options.makerOrderIds ?? ["11111111-1111-4111-8111-111111111111"]).toContain(orderId);
         return action(makerKey.slice());
@@ -360,6 +361,67 @@ describe("BrowserTradeController", () => {
     await subscriptions[0]!.onEvent(wrapper, "wss://inbox.example");
 
     await vi.waitFor(() => expect(api.advanceTrade).toHaveBeenCalledOnce());
+  });
+
+  it("keeps terminal history visible without opening a session inbox or resuming settlement", async () => {
+    const trades = (["filled", "released", "frozen"] as const).map((phase, i) => ({
+      ...view(), phase, sessionId: String(i + 1).repeat(64)
+    }));
+    const { controller, api, subscriptions } = setup({ trades });
+    expect(await controller.resume()).toEqual(trades);
+    expect(api.getTrade).not.toHaveBeenCalled();
+    expect(api.advanceTrade).not.toHaveBeenCalled();
+    expect(subscriptions).toHaveLength(0);
+  });
+
+  it("delays closing even a subscription that finishes starting after settlement", async () => {
+    vi.useFakeTimers();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { controller, api, stops } = setup({ startGates: [gate] });
+    api.advanceTrade.mockResolvedValueOnce(view(1)).mockResolvedValueOnce({ ...view(2), phase: "filled" });
+    try {
+      await controller.advanceTrade(sessionId);
+      await controller.advanceTrade(sessionId);
+      release();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(stops[0]).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(120_001);
+      expect(stops[0]).toHaveBeenCalledOnce();
+      controller.stop();
+      expect(stops[0]).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["shutdown", "disconnect", "recovery"])("handles %s during delayed inbox cleanup", async scenario => {
+    vi.useFakeTimers();
+    const { controller, api, stops, subscriptions, transport } = setup();
+    const inactive = { ...view(2), phase: "frozen" as const };
+    api.advanceTrade.mockResolvedValueOnce(view(1)).mockResolvedValueOnce(inactive);
+    api.getTrade.mockResolvedValue(inactive);
+    try {
+      await controller.advanceTrade(sessionId);
+      await vi.advanceTimersByTimeAsync(0);
+      await controller.advanceTrade(sessionId);
+      await subscriptions[0]!.onEvent(wrapper, "wss://inbox.example");
+      expect(transport.bufferLiveEvent).not.toHaveBeenCalled();
+      expect(api.advanceTrade).toHaveBeenCalledTimes(2);
+      expect(stops[0]).not.toHaveBeenCalled();
+      if (scenario === "recovery") {
+        api.advanceTrade.mockResolvedValueOnce({ ...inactive, recoveryRequired: true });
+        await controller.advanceTrade(sessionId);
+      } else if (scenario === "shutdown") {
+        controller.stop();
+      } else {
+        subscriptions[0]!.onError({ relay: "wss://inbox.example", kind: "relay_closed", message: "closed" });
+      }
+      expect(stops[0]).toHaveBeenCalledTimes(scenario === "recovery" ? 0 : 1);
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(stops[0]).toHaveBeenCalledTimes(scenario === "recovery" ? 0 : 1);
+      expect(subscriptions).toHaveLength(1);
+      controller.stop();
+      expect(stops[0]).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   it("resumes only one maker settlement when old duplicate sessions exist", async () => {

@@ -1,6 +1,6 @@
 import { CANONICAL_INTEGER_TEXT, POSITIVE_INTEGER_TEXT, RESOURCE_LIMITS, ResourceLimitError, boundedUrlText } from "../core/resource-limits.js";
 import { extendsMintObservations } from "../trade/mint-observations.js";
-import { assertTradeAdmission } from "./trade-retention.js";
+import { assertTradeAdmission, hasUnresolvedWork } from "./trade-retention.js";
 import { getPubKeyFromPrivKey, verifyHTLCHash } from "@cashu/cashu-ts";
 import { getEventHash, getPublicKey, verifyEvent } from "nostr-tools";
 
@@ -1617,11 +1617,11 @@ function assertSession(value: unknown): asserts value is TradeSession {
   }
 }
 
-function assertSessions(value: unknown): asserts value is TradeSession[] {
+function assertSessions(value: unknown, checked?: ReadonlySet<unknown>): asserts value is TradeSession[] {
   if (!Array.isArray(value)) throw new Error("Trade session storage is corrupt");
   const seen = new Set<string>();
   for (const session of value) {
-    assertSession(session);
+    if (!checked?.has(session)) assertSession(session);
     if (seen.has(session.sessionId)) throw new Error("Trade session storage has duplicate IDs");
     seen.add(session.sessionId);
   }
@@ -1688,22 +1688,27 @@ function sameTakerStartIntent(
     left.fillBaseAmount === right.fillBaseAmount;
 }
 
-function assertTradeSessionStore(value: unknown): asserts value is TradeSessionStore {
+function assertTradeSessionStore(value: unknown, checked?: ReadonlySet<unknown>): asserts value is TradeSessionStore {
   const store = object(value, "Trade session store");
   exactKeys(store, ["schema", "sessions", "takerStarts"], "Trade session store");
   if (store.schema !== "granola/trade-session-store/v1") {
     throw new Error("Trade session store schema is invalid");
   }
-  assertSessions(store.sessions);
+  assertSessions(store.sessions, checked);
   if (!Array.isArray(store.takerStarts)) {
     throw new Error("Trade session start bindings are invalid");
   }
-  const sessions = new Map(
-    (store.sessions as TradeSession[]).map((item) => [item.sessionId, item])
-  );
+  assertBindings(store.sessions, store.takerStarts);
+}
+
+// A mutation under the repository lock changes one validated session. Recheck
+// global uniqueness and request bindings without revalidating every other key.
+function assertBindings(records: TradeSession[], bindings: unknown[]): void {
+  const sessions = new Map(records.map(item => [item.sessionId, item]));
+  if (sessions.size !== records.length) throw new Error("Trade session storage has duplicate IDs");
   const requestIds = new Set<string>();
   const boundSessions = new Set<string>();
-  for (const value of store.takerStarts) {
+  for (const value of bindings) {
     assertTakerStartIntent(value, "Taker start binding", true);
     const binding = value as StoredTakerStartBinding;
     const session = sessions.get(binding.sessionId);
@@ -1721,6 +1726,23 @@ function assertTradeSessionStore(value: unknown): asserts value is TradeSessionS
     }
     requestIds.add(binding.requestId);
     boundSessions.add(binding.sessionId);
+  }
+}
+
+// Only freshly decrypted JSON is eligible. The digest covers every field of
+// every historical row, in order. Never retain bearer material between reads.
+async function historyDigest(history: unknown[]): Promise<Uint8Array> {
+  const json = JSON.stringify(history, (_, value: unknown) => {
+    // JSON.parse can produce infinity for very large exponents. Do not let
+    // JSON.stringify alias those values to null in a validated snapshot.
+    if (typeof value === "number" && !Number.isFinite(value)) throw new Error("Trade session storage is corrupt");
+    return value;
+  });
+  const bytes = new TextEncoder().encode(json);
+  try {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  } finally {
+    bytes.fill(0);
   }
 }
 
@@ -1994,7 +2016,8 @@ const withDefaultTradeSessionLock: TradeSessionExclusiveRunner = async <T>(
 );
 
 export class TradeSessionRepository {
-  private readonly driver: StorageDriver;
+  private readonly driver: EncryptedStorageDriver;
+  private checkedHistory: Uint8Array | undefined;
   private readonly legacyDriver: StorageDriver | null;
   private readonly runExclusive: TradeSessionExclusiveRunner;
 
@@ -2010,21 +2033,30 @@ export class TradeSessionRepository {
   }
 
   private async loadStore(): Promise<TradeSessionStore> {
-    const stored = await loadPrivateValue(this.driver, this.legacyDriver, TRADE_SESSIONS_KEY, value => {
-      if (Array.isArray(value)) assertSessions(value);
-      else assertTradeSessionStore(value);
-    });
-    if (stored === undefined || stored === null) return emptyTradeSessionStore();
-    if (Array.isArray(stored)) {
-      assertSessions(stored);
-      return {
-        schema: "granola/trade-session-store/v1",
-        sessions: structuredClone(stored),
-        takerStarts: []
-      };
-    }
-    assertTradeSessionStore(stored);
-    return structuredClone(stored);
+    let store = emptyTradeSessionStore();
+    const validate = async (value: unknown, source: "legacy" | "encrypted") => {
+      const rows = Array.isArray(value) ? value : object(value, "Trade session store").sessions;
+      const history = source === "encrypted" && Array.isArray(rows)
+        ? rows.filter(row => row?.phase === "filled" || row?.phase === "released" || row?.phase === "frozen")
+        : [];
+      const digest = history.length ? await historyDigest(history) : undefined;
+      const previous = this.checkedHistory;
+      const unchanged = digest && previous && digest.every((byte, i) => byte === previous[i]);
+      // Only inspect recovery obligations after matching a fully validated
+      // snapshot. Frozen sessions can still own locked funds.
+      const checked = unchanged ? new Set(history.filter(row => !hasUnresolvedWork(row))) : undefined;
+      // Always check the store schema, duplicate IDs, bindings and live rows.
+      if (Array.isArray(value)) {
+        assertSessions(value, checked);
+        store = { ...emptyTradeSessionStore(), sessions: value };
+      } else {
+        assertTradeSessionStore(value, checked);
+        store = value;
+      }
+      this.checkedHistory = digest;
+    };
+    await loadPrivateValue(this.driver, this.legacyDriver, TRADE_SESSIONS_KEY, validate);
+    return store;
   }
 
   async list(): Promise<TradeSession[]> {
@@ -2056,7 +2088,9 @@ export class TradeSessionRepository {
     intent: TakerStartIntent,
     session: TradeSession
   ): Promise<TradeSession> {
+    intent = structuredClone(intent);
     assertTakerStartIntent(intent, "Taker start intent", false);
+    session = structuredClone(session);
     assertSession(session);
     if (
       session.revision !== 0 ||
@@ -2089,18 +2123,19 @@ export class TradeSessionRepository {
       }
       assertInitialHistoryBudget(session);
       assertTradeAdmission(store.sessions, session, store.takerStarts);
-      store.sessions.push(structuredClone(session));
+      store.sessions.push(session);
       store.takerStarts.push({
-        ...structuredClone(intent),
+        ...intent,
         sessionId: session.sessionId
       });
-      assertTradeSessionStore(store);
+      assertBindings(store.sessions, store.takerStarts);
       await this.driver.set(TRADE_SESSIONS_KEY, store);
       return structuredClone(session);
     });
   }
 
   async createMakerForOrder(session: TradeSession): Promise<TradeSession> {
+    session = structuredClone(session);
     assertSession(session);
     if (session.revision !== 0 || session.role !== "maker") {
       throw new Error("Maker start requires a revision-zero maker session");
@@ -2127,14 +2162,15 @@ export class TradeSessionRepository {
       }
       assertInitialHistoryBudget(session);
       assertTradeAdmission(store.sessions, session, store.takerStarts);
-      store.sessions.push(structuredClone(session));
-      assertTradeSessionStore(store);
+      store.sessions.push(session);
+      assertBindings(store.sessions, store.takerStarts);
       await this.driver.set(TRADE_SESSIONS_KEY, store);
       return structuredClone(session);
     });
   }
 
   async save(session: TradeSession, expectedRevision: number | null): Promise<void> {
+    session = structuredClone(session);
     assertSession(session);
     await this.runExclusive(async () => {
       const store = await this.loadStore();
@@ -2147,7 +2183,7 @@ export class TradeSessionRepository {
         }
         assertInitialHistoryBudget(session);
         assertTradeAdmission(store.sessions, session, store.takerStarts);
-        sessions.push(structuredClone(session));
+        sessions.push(session);
       } else {
         if (expectedRevision === null) throw new Error("Trade session already exists");
         if (current.revision !== expectedRevision) {
@@ -2162,9 +2198,9 @@ export class TradeSessionRepository {
         assertMonotonicUpdate(current, session);
         if (session.privateState.transcript.accepted.length > RESOURCE_LIMITS.transcriptEntries &&
           session.privateState.transcript.accepted.length > current.privateState.transcript.accepted.length) throw new ResourceLimitError();
-        sessions[index] = structuredClone(session);
+        sessions[index] = session;
       }
-      assertTradeSessionStore(store);
+      assertBindings(store.sessions, store.takerStarts);
       await this.driver.set(TRADE_SESSIONS_KEY, store);
     });
   }

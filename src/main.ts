@@ -35,9 +35,8 @@ import { confirmTakeOrder } from "./ui/trade-confirmation.js";
 import { confirmProfileDeletion } from "./ui/profile-deletion.js";
 import { endButtonFeedback, withButtonFeedback } from "./ui/button-feedback.js";
 import {
-  renderActivityLog,
-  type ActivityDetail,
-  type ActivityEntry
+  prependActivity,
+  type ActivityDetail
 } from "./ui/activity-log.js";
 import type { PublicTradeView } from "./trade/session.js";
 import type { RecoveryBackup } from "./storage/profile-recovery.js";
@@ -106,7 +105,6 @@ const status = byId("status");
 const orderSettlementHint = byId("order-settlement-hint");
 const activity = byId<HTMLOListElement>("activity-log");
 let tradeControllerPromise: Promise<BrowserTradeController> | undefined;
-const activityEntries: ActivityEntry[] = [];
 const tracedTradeMessages = new Set<string>();
 const tracedTradeCheckpoints = new Set<string>();
 
@@ -115,9 +113,7 @@ function log(message: string): void {
 }
 
 function trace(label: string, title: string, details: ActivityDetail[] = []): void {
-  activityEntries.unshift({ at: Date.now(), label, title, details });
-  activityEntries.splice(100);
-  renderActivityLog(activity, activityEntries);
+  prependActivity(activity, { at: Date.now(), label, title, details });
 }
 
 function shortIdentifier(value: string): ActivityDetail {
@@ -207,10 +203,11 @@ const refreshOrderBook = coalesceRefresh(async () => {
       orderApi.getOrderBook(),
       orderApi.getMakerPublicKeys()
     ]);
+    const makerKeys = new Set(identities);
     renderOrderBook(orderbook, { status: "ready", book: result.book }, {
       onTake: takeOrderFromBook,
       onCancel: cancelOrderFromBook,
-      canCancel: (order) => identities.includes(order.makerPubkey)
+      canCancel: (order) => makerKeys.has(order.makerPubkey)
     });
     hasOrderBook = true;
   } catch (error) {
@@ -494,8 +491,8 @@ async function requestAndClaimMint(input: {
       report("Quote created; waiting for the Testnut mint to mark it paid");
     }
 
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1000));
+    for (let attempt = 0; attempt <= 60; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => window.setTimeout(resolve, 1000));
       const state = await granola.claimMint(quote.ref);
       await refresh(state);
       const current = state.quotes.find((item) => item.ref === quote.ref);

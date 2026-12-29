@@ -1,5 +1,19 @@
 # Performance decisions consolidated in main
 
+## Local browser performance awaiting merge — 2026-12-28
+
+On the recovery branch, refreshes reuse unchanged DOM nodes and exact
+validated public projections. Maker authorities and historical sessions reuse
+validation only when the corresponding stored data matches. Session inboxes
+close after settlement and frozen recovery remains active when required.
+Quick funding checks the saved quote immediately.
+
+With 120 entries in Chromium, the median activity update took 628.2 → 1.3 ms,
+an unchanged order snapshot took 178.4 → 1.0 ms and a journal lookup took
+84.1 → 5.6 ms. Complete simulated swap measurements were mixed under high
+host load. See the [browser measurements and raw samples](2026-12-28-browser-history.md).
+Live settlement and mint WebSocket validation remain outstanding.
+
 ## Policy corrections awaiting merge — 2026-12-07
 
 The invariant-remediation branch preserves the three-message swap. Strict mint

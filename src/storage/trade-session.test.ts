@@ -432,6 +432,54 @@ const takerStartIntent: TakerStartIntent = {
 };
 
 describe("trade session v2 repository", () => {
+  it("matches fresh validation across 1,024 encrypted journal mutations and restores", async () => {
+    const raw = new MemoryStorageDriver();
+    const writer = new EncryptedStorageDriver(raw, "granola-trade-sessions");
+    const warm = new TradeSessionRepository(raw);
+    // Only compare booleans in assertions. Failure output must never dump a journal.
+    const matches = async (repo: TradeSessionRepository, expected: TradeSession) => {
+      try {
+        const rows = await repo.list();
+        return rows.length === 1 && JSON.stringify(rows[0]) === JSON.stringify(expected);
+      } catch { return null; }
+    };
+    for (let i = 0; i < 128; i++) {
+      const archived = await revisionZeroTaker((i + 256).toString(16).padStart(64, "0"));
+      archived.phase = "frozen";
+      archived.privateState.transcript.choreography.phase = "failed";
+      if (i % 2) archived.privateState.legs.quote.token = "cashuBoffline-marker";
+      const binding = { ...takerStartIntent, sessionId: archived.sessionId };
+      const write = (sessions: TradeSession[], takerStarts = [binding]) =>
+        writer.set("granola.trade-sessions.v2", { schema: "granola/trade-session-store/v1", sessions, takerStarts });
+      await write([archived]);
+      const returned = await warm.get(archived.sessionId);
+      returned!.phase = "filled";
+      for (let scenario = 0; scenario < 8; scenario++) {
+        const row = structuredClone(archived);
+        const rows = [row];
+        const bindings = [{ ...binding }];
+        switch (scenario) {
+          case 0: break; // caller mutation, identical re-encryption
+          case 1: row.privateState.cashuPrivateKey = row.privateState.nostrPrivateKey; break;
+          case 2: bindings[0]!.fillBaseAmount = "30"; break;
+          case 3: rows.push(row); break;
+          case 4: row.terms.quoteAmount = "0"; break;
+          case 5: row.updatedAt = row.createdAt - 1; break;
+          case 6: row.phase = "filled"; break;
+          case 7: row.updatedAt++; break; // valid replacement at the same revision
+        }
+        await write(rows, bindings);
+        const expected = scenario === 0 || scenario === 7 ? true : null;
+        const label = `journal ${i}/${scenario}`;
+        expect(await matches(warm, row), label).toBe(expected);
+        expect(await matches(new TradeSessionRepository(raw), row), label).toBe(expected);
+      }
+      const restored = await new TradeSessionRepository(raw).getTakerForRequest(takerStartIntent);
+      expect(restored?.sessionId === archived.sessionId).toBe(true);
+      expect(publicTradeView(restored!).recoveryRequired === true).toBe(i % 2 === 1);
+    }
+  }, 60_000);
+
   it("reserves admission headroom for unresolved journals without charging resolved history", async () => {
     const pending = structuredClone(session);
     const next = await revisionZeroTaker();
@@ -525,6 +573,31 @@ describe("trade session v2 repository", () => {
     await repository.save(next, 0);
     expect((await repository.get(next.sessionId))!.revision).toBe(1);
   });
+  it("rechecks historical contents and bindings when a second writer changes the journal at the same revision", async () => {
+    const raw = new MemoryStorageDriver();
+    const encrypted = new EncryptedStorageDriver(raw, "granola-trade-sessions");
+    const repository = new TradeSessionRepository(raw);
+    const archived = await revisionZeroTaker();
+    archived.phase = "frozen";
+    archived.privateState.transcript.choreography.phase = "failed";
+    const binding = { ...takerStartIntent, sessionId: archived.sessionId };
+    const write = (sessions: TradeSession[], takerStarts = [binding]) =>
+      encrypted.set("granola.trade-sessions.v2", { schema: "granola/trade-session-store/v1", sessions, takerStarts });
+    await write([archived]);
+    const returned = (await repository.list())[0]!;
+    returned.phase = "filled";
+    expect((await repository.get(archived.sessionId))!.phase).toBe("frozen");
+    await write([archived], [{ ...binding, fillBaseAmount: "30" }]);
+    await expect(repository.list()).rejects.toThrow("conflicting or orphaned");
+    await write([archived, archived]);
+    await expect(repository.list()).rejects.toThrow("duplicate IDs");
+    const changed = structuredClone(archived);
+    changed.privateState.cashuPrivateKey = changed.privateState.nostrPrivateKey;
+    await write([changed]);
+    await expect(repository.list()).rejects.toThrow("lack independent identities");
+    await expect(repository.list()).rejects.toThrow("lack independent identities");
+  });
+
   it("persists a bounded rolling observation window without allowing retained evidence to change", async () => {
     const raw = new MemoryStorageDriver();
     const repository = new TradeSessionRepository(raw);

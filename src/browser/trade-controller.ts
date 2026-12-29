@@ -19,15 +19,22 @@ import {
   unwrapInitialReserveProposalForMaker,
   type VerifiedInitialReserveProposal
 } from "../trade/messages.js";
-import type {
-  PublicTradeView,
-  TradeSession
+import {
+  requiresFrozenRecovery,
+  type PublicTradeView,
+  type TradeSession
 } from "../trade/session.js";
 import { nextCoordinatorAction } from "../trade/coordinator-plan.js";
 import { TradeRecoveryPendingError } from "../trade/model.js";
 
 const GIFT_WRAP_LOOKBACK = 172_800;
 const INBOX_BACKFILL_WATCHDOG_MS = 5_000;
+// Avoid an immediate relay-visible close on settlement. Draw independently
+// per inbox so unrelated sessions don't all disconnect on the same tick.
+function inboxCloseDelayMs(): number {
+  const sample = crypto.getRandomValues(new Uint32Array(1))[0]!;
+  return 60_000 + Math.floor(sample / 2 ** 32 * 120_000);
+}
 const HEX_SECRET = /^[0-9a-f]{64}$/;
 
 function bytes(hex: string): Uint8Array {
@@ -87,7 +94,7 @@ export interface BrowserTradeControllerOptions {
   >;
   inboxPort: BrowserInboxPort;
   inboxRelay: string;
-  makerIdentity: Pick<MakerIdentity, "publicKey" | "useOrderSecretKey" | "listOrderIds">;
+  makerIdentity: Pick<MakerIdentity, "listOrderAuthorities" | "useOrderSecretKey">;
   ensureRelayReady?: () => Promise<void>;
   now?: () => number;
   startSubscription?: StartSubscription;
@@ -160,6 +167,7 @@ export class BrowserTradeController {
   private readonly wait: (delayMs: number) => Promise<void>;
   private readonly profileInboxWait: ((profile: InboxWaitProfile) => void) | undefined;
   private readonly subscriptions = new Map<string, TradeSubscription>();
+  private readonly pendingCloses = new Map<string, ReturnType<typeof globalThis.setTimeout>>();
   private readonly settlementRuns = new Map<string, Promise<RunUntilSettledResult>>();
   private readonly settlementSignals = new Map<string, number>();
   private readonly settlementWaiters = new Map<string, Set<() => void>>();
@@ -204,7 +212,7 @@ export class BrowserTradeController {
   async takeOrder(input: TakeOrderInput): Promise<PublicTradeView> {
     const trade = await this.api.takeOrder(input);
     try {
-      await this.ensureSessionSubscription(trade.sessionId);
+      if (this.isActive(trade)) await this.ensureSessionSubscription(trade.sessionId);
     } catch (error) {
       this.onError(messageOf(error));
     }
@@ -214,7 +222,7 @@ export class BrowserTradeController {
 
   async advanceTrade(sessionId: string): Promise<PublicTradeView> {
     const trade = await this.api.advanceTrade(sessionId);
-    this.startSessionSubscriptionInBackground(sessionId);
+    this.syncSessionSubscription(trade);
     this.onChange(trade);
     return trade;
   }
@@ -222,15 +230,15 @@ export class BrowserTradeController {
   async resume(): Promise<PublicTradeView[]> {
     const trades = await this.api.listTrades();
     const makerWinners = this.makerSettlementWinners(trades);
-    await Promise.all(trades.map(async (trade) => {
-      this.startSessionSubscriptionInBackground(trade.sessionId,
+    for (const trade of trades) {
+      this.syncSessionSubscription(trade,
         trade.role === "maker" ? this.onMakerError : this.onError);
       if (makerWinners.has(trade.sessionId)) {
         this.startSettlementInBackground(trade);
       } else if (trade.role === "taker" && this.isActive(trade)) {
         this.startSettlementInBackground(trade);
       }
-    }));
+    }
     return trades;
   }
 
@@ -256,7 +264,7 @@ export class BrowserTradeController {
   ): Promise<RunUntilSettledResult> {
     let current = await this.api.getTrade(sessionId);
     if (current === undefined) throw new Error("Trade session does not exist");
-    this.startSessionSubscriptionInBackground(sessionId, reportError);
+    this.syncSessionSubscription(current, reportError);
     const checkpoints: RedactedTradeCheckpoint[] = [];
     const record = (trade: PublicTradeView): void => {
       const latest = checkpoints.at(-1);
@@ -282,7 +290,7 @@ export class BrowserTradeController {
       try {
         const previousRevision = current.revision;
         current = await this.api.advanceTrade(sessionId);
-        this.startSessionSubscriptionInBackground(sessionId, reportError);
+        this.syncSessionSubscription(current, reportError);
         this.onChange(current);
         record(current);
         if (current.revision === previousRevision) {
@@ -313,7 +321,7 @@ export class BrowserTradeController {
         }
         current = observed;
         record(current);
-        this.startSessionSubscriptionInBackground(sessionId, reportError);
+        this.syncSessionSubscription(current, reportError);
       }
     }
     return Object.freeze({
@@ -325,13 +333,37 @@ export class BrowserTradeController {
     });
   }
 
-  private startSessionSubscriptionInBackground(
-    sessionId: string,
+  private syncSessionSubscription(
+    trade: PublicTradeView,
     reportError: (message: string) => void = this.onError
   ): void {
+    const { sessionId } = trade;
+    const key = `session:${sessionId}`;
+    if (!this.isActive(trade)) {
+      this.settlementSignals.delete(sessionId);
+      if (this.pendingCloses.has(key) ||
+          (!this.subscriptions.has(key) && !this.subscriptionStarts.has(key))) return;
+      // Keep the existing AUTH session only. Never open one for old history.
+      const timer = globalThis.setTimeout(() => {
+        this.pendingCloses.delete(key);
+        this.subscriptionStarts.delete(key);
+        this.subscriptions.get(key)?.stop();
+        this.subscriptions.delete(key);
+      }, inboxCloseDelayMs());
+      this.pendingCloses.set(key, timer);
+      return;
+    }
+    this.cancelPendingClose(key);
     void this.ensureSessionSubscription(sessionId).catch((error: unknown) => {
       reportError(messageOf(error));
     });
+  }
+
+  private cancelPendingClose(key: string): void {
+    const timer = this.pendingCloses.get(key);
+    if (timer === undefined) return;
+    globalThis.clearTimeout(timer);
+    this.pendingCloses.delete(key);
   }
 
   private makerSettlementWinners(trades: PublicTradeView[]): Set<string> {
@@ -405,7 +437,8 @@ export class BrowserTradeController {
 
   async enableMaker(): Promise<MakerInboxStatus> {
     await this.ensureRelayReady?.();
-    const orderIds = await this.makerIdentity.listOrderIds();
+    const authorities = await this.makerIdentity.listOrderAuthorities();
+    const orderIds = [...authorities.keys()].sort();
     const makerSubscriptionKeys = new Set(
       orderIds.map((orderId) =>
         `maker-order-key:${orderId}`
@@ -417,10 +450,8 @@ export class BrowserTradeController {
       this.subscriptions.delete(key);
     }
     this.makerSubscriptionKeys = makerSubscriptionKeys;
-    const makerPubkeys: string[] = [];
     await Promise.all(orderIds.map(async (orderId) => {
-      const makerPubkey = await this.makerIdentity.publicKey(orderId);
-      makerPubkeys.push(makerPubkey);
+      const makerPubkey = authorities.get(orderId)!;
       const subscriptionKey = `maker-order-key:${orderId}`;
       await this.startSubscriptionOnce(subscriptionKey, () =>
         this.makerIdentity.useOrderSecretKey(orderId, async (secretKey) => {
@@ -471,13 +502,15 @@ export class BrowserTradeController {
       );
     }));
     return {
-      makerPubkey: makerPubkeys[0] ?? "",
+      makerPubkey: orderIds.length ? authorities.get(orderIds[0]!)! : "",
       inboxRelay: this.inboxRelay
     };
   }
 
   stop(): void {
     this.subscriptionGeneration += 1;
+    for (const key of this.pendingCloses.keys()) this.cancelPendingClose(key);
+    this.subscriptionStarts.clear();
     for (const subscription of this.subscriptions.values()) {
       subscription.stop();
     }
@@ -491,6 +524,8 @@ export class BrowserTradeController {
       const session = await this.sessions.get(sessionId);
       if (
         session === undefined ||
+        session.phase === "filled" || session.phase === "released" ||
+        (session.phase === "frozen" && !requiresFrozenRecovery(session)) ||
         session.privateState.inbox.status === "unregistered"
       ) return undefined;
       const secretKey = bytes(session.privateState.nostrPrivateKey);
@@ -508,6 +543,7 @@ export class BrowserTradeController {
             try {
               const trade = await this.api.getTrade(sessionId);
               if (trade === undefined || !this.isActive(trade)) return;
+              this.cancelPendingClose(key);
               this.transport.bufferLiveEvent(
                 this.sessionPubkey(session),
                 event
@@ -610,6 +646,7 @@ export class BrowserTradeController {
       if (subscription === undefined) return;
       if (
         this.subscriptionGeneration !== generation ||
+        this.subscriptionStarts.get(key) !== start ||
         this.subscriptions.has(key)
       ) {
         subscription.stop();
@@ -634,6 +671,13 @@ export class BrowserTradeController {
     if (error.kind === "relay_start") return;
     if (error.kind !== "relay_closed") {
       reportError(publicErrorMessage(error.message));
+      return;
+    }
+    if (this.pendingCloses.has(key)) {
+      this.cancelPendingClose(key);
+      this.subscriptions.get(key)?.stop();
+      this.subscriptions.delete(key);
+      this.subscriptionStarts.delete(key);
       return;
     }
     this.reconnectSubscription(key, restart, reportError);

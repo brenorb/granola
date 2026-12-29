@@ -163,7 +163,6 @@ export class QuoteRepository {
     return withStorageLock(this.driver, "quotes", async () => {
       const value = await loadPrivateValue(this.encrypted, this.driver, QUOTE_KEY, assertStoredQuotes);
       if (value === undefined || value === null) return [];
-      assertStoredQuotes(value);
       return structuredClone(value);
     });
   }
@@ -172,7 +171,6 @@ export class QuoteRepository {
     assertStoredQuotes(quotes);
     await withStorageLock(this.driver, "quotes", async () => {
       const current = await loadPrivateValue(this.encrypted, this.driver, QUOTE_KEY, assertStoredQuotes) ?? [];
-      assertStoredQuotes(current);
       const refs = new Set(current.map(item => item.ref));
       assertQuoteAdmission(current, quotes.filter(item => !refs.has(item.ref)));
       await this.encrypted.set(QUOTE_KEY, quotes);
@@ -187,7 +185,6 @@ export class QuoteRepository {
     assertStoredQuotes(quotes);
     await withStorageLock(this.driver, "quotes", async () => {
       const current = await loadPrivateValue(this.encrypted, this.driver, QUOTE_KEY, assertStoredQuotes) ?? [];
-      assertStoredQuotes(current);
       const refs = new Set(current.map(item => item.ref));
       assertQuoteAdmission(current, quotes.filter(item => !refs.has(item.ref)));
       await wallet.saveAlongside(state, this.driver, await this.encrypted.prepareSet(QUOTE_KEY, quotes));

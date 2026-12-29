@@ -248,61 +248,85 @@ function dmViewer(trade: PublicTradeView): {
   return { trigger, dialog };
 }
 
+function tradeCard(trade: PublicTradeView): HTMLElement {
+  const card = element("article");
+  card.className = "trade-card";
+  card.dataset.tradeSession = trade.sessionId;
+  card.dataset.tradeRole = trade.role;
+  const heading = element("div");
+  heading.className = "trade-card__heading";
+  const role = element(
+    "p",
+    `${trade.role === "maker" ? "Maker" : "Taker"} session · ${trade.reservationId.slice(0, 8)}…`
+  );
+  role.className = `trade-card__role trade-card__role--${trade.role}`;
+  heading.append(role);
+  heading.append(element("h3", phaseLabel(trade.phase)));
+  card.append(heading);
+
+  const liabilities = element("ul");
+  liabilities.className = "trade-liabilities";
+  liabilities.append(liability("Base", trade.terms.baseAmount, trade.terms.baseUnit, trade.terms.baseMint));
+  liabilities.append(liability("Quote", trade.terms.quoteAmount, trade.terms.quoteUnit, trade.terms.quoteMint));
+  card.append(liabilities);
+
+  const progress = element("p", trade.evidence.mintStates.length > 0
+    ? trade.evidence.mintStates.join(" · ")
+    : "Waiting for verified mint state");
+  progress.className = "trade-card__state";
+  card.append(progress);
+
+  const protocol = element("ul");
+  protocol.className = "trade-protocol-summary";
+  protocol.append(identity("Local npub", trade.protocol.localNostrPubkey));
+  protocol.append(identity("Counterparty npub", trade.protocol.counterpartyNostrPubkey));
+  const messages = element("li");
+  messages.className = "trade-protocol-summary__messages";
+  const viewer = dmViewer(trade);
+  messages.append(viewer.trigger);
+  protocol.append(messages);
+  card.append(protocol);
+  card.append(viewer.dialog);
+
+  return card;
+}
+
+// Keep an open transcript and its focus intact while other trades advance.
+const renderedCards = new WeakMap<Element, string>();
+
 export function renderTrades(
   root: HTMLElement,
   trades: PublicTradeView[]
 ): void {
-  root.replaceChildren();
   root.setAttribute("aria-live", "polite");
   if (trades.length === 0) {
     const empty = element("div");
     empty.className = "empty-state";
     empty.append(element("h3", "No active swap sessions"));
     empty.append(element("p", "Take a verified order to negotiate an atomic testnet exchange."));
-    root.append(empty);
+    root.replaceChildren(empty);
     return;
   }
 
+  let previous: Element | null = root.firstElementChild;
   for (const trade of trades) {
-    const card = element("article");
-    card.className = "trade-card";
-    card.dataset.tradeSession = trade.sessionId;
-    card.dataset.tradeRole = trade.role;
-    const heading = element("div");
-    heading.className = "trade-card__heading";
-    const role = element(
-      "p",
-      `${trade.role === "maker" ? "Maker" : "Taker"} session · ${trade.reservationId.slice(0, 8)}…`
-    );
-    role.className = `trade-card__role trade-card__role--${trade.role}`;
-    heading.append(role);
-    heading.append(element("h3", phaseLabel(trade.phase)));
-    card.append(heading);
-
-    const liabilities = element("ul");
-    liabilities.className = "trade-liabilities";
-    liabilities.append(liability("Base", trade.terms.baseAmount, trade.terms.baseUnit, trade.terms.baseMint));
-    liabilities.append(liability("Quote", trade.terms.quoteAmount, trade.terms.quoteUnit, trade.terms.quoteMint));
-    card.append(liabilities);
-
-    const progress = element("p", trade.evidence.mintStates.length > 0
-      ? trade.evidence.mintStates.join(" · ")
-      : "Waiting for verified mint state");
-    progress.className = "trade-card__state";
-    card.append(progress);
-
-    const protocol = element("ul");
-    protocol.className = "trade-protocol-summary";
-    protocol.append(identity("Local npub", trade.protocol.localNostrPubkey));
-    protocol.append(identity("Counterparty npub", trade.protocol.counterpartyNostrPubkey));
-    const messages = element("li");
-    messages.className = "trade-protocol-summary__messages";
-    const viewer = dmViewer(trade);
-    messages.append(viewer.trigger);
-    protocol.append(messages);
-    card.append(protocol);
-    card.append(viewer.dialog);
-
-    root.append(card);
+    const fingerprint = JSON.stringify([
+      trade.sessionId, trade.role, trade.reservationId, trade.phase, trade.terms,
+      trade.evidence.mintStates, trade.protocol.localNostrPubkey,
+      trade.protocol.counterpartyNostrPubkey, trade.protocol.messages
+    ]);
+    const card = previous && renderedCards.get(previous) === fingerprint
+      ? previous : tradeCard(trade);
+    if (card !== previous) {
+      renderedCards.set(card, fingerprint);
+      if (previous) previous.replaceWith(card);
+      else root.append(card);
+    }
+    previous = card.nextElementSibling;
+  }
+  while (previous) {
+    const next = previous.nextElementSibling;
+    previous.remove();
+    previous = next;
   }
 }

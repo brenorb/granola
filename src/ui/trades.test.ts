@@ -128,6 +128,21 @@ describe("trade session presentation", () => {
     expect(root.textContent).toContain("Maker session");
   });
 
+  it("preserves an open transcript while updating another trade and removing stale cards", () => {
+    const root = document.createElement("section");
+    const other = { ...trade, sessionId: "ab".repeat(32) };
+    renderTrades(root, [trade, other]);
+    const dialog = root.querySelector("dialog")!;
+    root.querySelector<HTMLButtonElement>(".trade-dms-trigger")!.click();
+    renderTrades(root, [structuredClone(trade), { ...other, phase: "filled" }]);
+    expect(root.querySelector("dialog")).toBe(dialog);
+    expect(dialog.open).toBe(true);
+    expect(root.lastElementChild?.textContent).toContain("Filled");
+    renderTrades(root, [trade]);
+    expect(root.childElementCount).toBe(1);
+    expect(dialog.open).toBe(true);
+  });
+
   it("opens the accepted DM count as a readable redacted transcript", () => {
     const root = document.createElement("section");
     const local = "cc".repeat(32);

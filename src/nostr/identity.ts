@@ -42,18 +42,26 @@ function parseStored(value: unknown): StoredOrderKeys {
     if (!UUID_V4.test(orderId) || typeof secretKey !== "string" || !HEX_SECRET.test(secretKey)) {
       throw new Error("Order key storage is corrupt");
     }
-    try {
-      getPublicKey(hexToBytes(secretKey));
-    } catch {
-      throw new Error("Order key storage is corrupt");
-    }
   }
   return { version: 1, keys: { ...stored.keys } };
+}
+
+function derivePublicKey(secret: string): string {
+  const bytes = hexToBytes(secret);
+  try {
+    return getPublicKey(bytes);
+  } catch {
+    throw new Error("Order key storage is corrupt");
+  } finally {
+    bytes.fill(0);
+  }
 }
 
 export class MakerIdentity {
   private readonly encrypted: StorageDriver;
   private readonly legacy: StorageDriver | null;
+  private authorities?: { digest: string; publicKeys: Map<string, string> };
+
   constructor(
     private readonly driver: StorageDriver,
     private readonly runExclusive: ExclusiveRunner = async (action) => action(),
@@ -64,33 +72,31 @@ export class MakerIdentity {
       "granola-order-keys", action => withStorageLock(driver, "order-encryption-key", action));
   }
 
-  private async readStoredKeys(): Promise<StoredOrderKeys> {
-    const existing = await loadPrivateValue(this.encrypted, this.legacy, ORDER_KEYS_KEY, parseStored);
-    if (existing === undefined || existing === null) return { version: 1, keys: {} };
-    return parseStored(existing);
-  }
-
-  private async withStoredKeys<T>(action: (stored: StoredOrderKeys) => Promise<T>): Promise<T> {
-    return this.runExclusive(() => withStorageLock(this.driver, "order-keys", async () => action(await this.readStoredKeys())));
-  }
-
-  private async secretKey(orderId: string): Promise<Uint8Array> {
-    if (!UUID_V4.test(orderId)) throw new Error("Order ID must be a UUID v4");
-    return this.withStoredKeys(async (stored) => {
-      const existing = stored.keys[orderId];
-      if (existing !== undefined) return hexToBytes(existing);
-
-      const secretKey = this.generate();
-      const next: StoredOrderKeys = {
-        version: 1,
-        keys: { ...stored.keys, [orderId]: bytesToHex(secretKey) }
-      };
-      parseStored(next);
-      await this.encrypted.set(ORDER_KEYS_KEY, next);
-      const result = secretKey.slice();
-      secretKey.fill(0);
-      return result;
-    });
+  private async withStoredKeys<T>(
+    action: (stored: StoredOrderKeys, publicKeys: ReadonlyMap<string, string>) => Promise<T>
+  ): Promise<T> {
+    return this.runExclusive(() => withStorageLock(this.driver, "order-keys", async () => {
+      let stored: StoredOrderKeys = { version: 1, keys: {} };
+      let publicKeys = new Map<string, string>();
+      await loadPrivateValue(this.encrypted, this.legacy, ORDER_KEYS_KEY, async value => {
+        stored = parseStored(value);
+        // Re-read under lock on every operation. Cache only derived public data,
+        // bound to the exact ID/key pairs, including changes from other tabs.
+        const bytes = new TextEncoder().encode(JSON.stringify(stored.keys));
+        try {
+          const digest = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+          if (this.authorities?.digest === digest) {
+            publicKeys = this.authorities.publicKeys;
+            return;
+          }
+          publicKeys = new Map(Object.entries(stored.keys).map(([id, secret]) => [id, derivePublicKey(secret)]));
+          this.authorities = { digest, publicKeys };
+        } finally {
+          bytes.fill(0);
+        }
+      });
+      return action(stored, publicKeys);
+    }));
   }
 
   private async existingSecretKey(orderId: string): Promise<Uint8Array> {
@@ -106,41 +112,35 @@ export class MakerIdentity {
     return this.withStoredKeys(async (stored) => Object.keys(stored.keys).sort());
   }
 
+  async listOrderAuthorities(): Promise<Map<string, string>> {
+    return this.withStoredKeys(async (_, publicKeys) => new Map(publicKeys));
+  }
+
   async listPublicKeys(): Promise<string[]> {
-    return this.withStoredKeys(async (stored) =>
-      Object.values(stored.keys).map((secretKey) => {
-        const bytes = hexToBytes(secretKey);
-        try {
-          return getPublicKey(bytes);
-        } finally {
-          bytes.fill(0);
-        }
-      }).sort()
-    );
+    return this.withStoredKeys(async (_, publicKeys) => [...publicKeys.values()].sort());
   }
 
   async publicKey(orderId?: string): Promise<string> {
     if (!orderId) throw new Error("Order ID is required for a Nostr order key");
-    const secretKey = await this.secretKey(orderId);
-    try {
-      return getPublicKey(secretKey);
-    } finally {
-      secretKey.fill(0);
-    }
+    if (!UUID_V4.test(orderId)) throw new Error("Order ID must be a UUID v4");
+    return this.withStoredKeys(async (stored, publicKeys) => {
+      const existing = publicKeys.get(orderId);
+      if (existing !== undefined) return existing;
+      const secretKey = this.generate();
+      try {
+        const publicKey = getPublicKey(secretKey);
+        stored.keys[orderId] = bytesToHex(secretKey);
+        await this.encrypted.set(ORDER_KEYS_KEY, stored);
+        return publicKey;
+      } finally {
+        secretKey.fill(0);
+      }
+    });
   }
 
   async existingPublicKey(orderId: string): Promise<string | undefined> {
     if (!UUID_V4.test(orderId)) throw new Error("Order ID must be a UUID v4");
-    return this.withStoredKeys(async (stored) => {
-      const secretKey = stored.keys[orderId];
-      if (!secretKey) return undefined;
-      const bytes = hexToBytes(secretKey);
-      try {
-        return getPublicKey(bytes);
-      } finally {
-        bytes.fill(0);
-      }
-    });
+    return this.withStoredKeys(async (_, publicKeys) => publicKeys.get(orderId));
   }
 
   async sign(template: EventTemplate, orderId: string): Promise<Event> {
