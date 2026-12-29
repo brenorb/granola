@@ -1,0 +1,53 @@
+---
+title: "Can an open order retry leave after its cancellation is acknowledged?"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Breaks NoForgottenCancellation or NoOvertakenSend
+    lg1: Path to the NoForgottenCancellation or NoOvertakenSend bug
+  }
+  class lg0 breaks
+  class lg1 bugPath
+  s0: Awaiting query
+  s1: No cancellation selected
+  s2: Awaiting query #183; cancellation retained
+  s3: Awaiting query #183; cancellation skipped
+  s4: No cancellation selected #183; cancellation retained
+  s5: Cancellation selected
+  s6: Send allowed
+  s7: No cancellation selected #183; cancellation skipped
+  s8: Stale retry blocked
+  s9: Send allowed #183; cancellation retained
+  s10: Open order sent
+  s11: Send allowed #183; cancellation skipped
+  s12: Open order sent #183; cancellation retained
+  s13: Open order sent #183; cancellation skipped
+  [*] --> s0
+  s0 --> s1: Relay returns nothing
+  s0 --> s2: Cancellation ACK [space available]
+  s0 --> s3: Cancellation ACK [cache full]
+  s1 --> s4: Cancellation ACK [space available]
+  s1 --> s6: Position check allows send
+  s2 --> s5: Relay returns nothing
+  s1 --> s7: Cancellation ACK [cache full]
+  s3 --> s7: Relay returns nothing
+  s4 --> s9: Position check allows send
+  s5 --> s8: Newer revision selected
+  s6 --> s9: Cancellation ACK [space available]
+  s6 --> s10: Hand event to relay
+  s7 --> s11: Position check allows send
+  s6 --> s11: Cancellation ACK [cache full]
+  s9 --> s12: Hand event to relay
+  s11 --> s13: Hand event to relay
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 bugPath
+  class s1 bugPath
+  class s3 bugPath
+  class s6 bugPath
+  class s7 bugPath
+  class s9 bugPath
+  class s11 bugPath
+  class s12 breaks
+  class s12 bugPath
+  class s13 breaks
+  class s13 bugPath
