@@ -4,9 +4,26 @@ Baseline: `efa0c86`. The original 28-row audit is in
 `output/invariant-audit/report.md`. This ledger tracks implementation and regression
 evidence; a passing suite alone does not close an item.
 
-**Release validation in progress.** The December 7 evidence below is historical.
-The reopened wallet findings have regression coverage. Validate settlement
-and both mint WebSocket notifications in Chrome on the integration build.
+**Integration validated on December 28, 2026.** [Tested source](https://github.com/brenorb/granola/commit/37b29217718b59be8e15c84eda291a08671a13c1)
+and [sanitized evidence](evidence/2026-12-28-integration.json). The earlier
+December 7 findings and unsuccessful runs below remain historical evidence.
+
+- Chrome 159 passed all eight upgrade and interruption scenarios from
+  `efa0c86`. Reconnect retained the book and applied the cancellation.
+- The former inbox returned HTTP 410. A candidate with a proof-of-work
+  requirement passed a single probe but failed two-wallet tests in negotiation.
+  The replacement `wss://budabit.nostr1.com` passed concurrent authenticated
+  readback and recipient-exclusion checks. Its operator can observe encrypted
+  traffic timing. Existing orders tied to the retired route may be unreachable.
+- On the final production build, 2/2 cross-mint Testnut swaps reached Filled
+  in both wallets. Sell took 14.88 s and buy took 14.27 s. Both had three
+  authenticated private acknowledgements, distinct keysets, spent notifications
+  from both mints under the page CSP, correct wallet deltas after reload
+  and no filled order left in the book. These are individual observations.
+- `npm run check` passed 860 tests with three existing skips, plus API
+  replay, type checking and build. The [retry model](../verification/order-retry.md)
+  passed five invariants. Both publication counterexamples were reproduced
+  before correction and blocked after correction.
 
 | ID | Status | Implementation and evidence |
 | --- | --- | --- |

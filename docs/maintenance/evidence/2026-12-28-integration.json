@@ -1,0 +1,165 @@
+{
+  "revision": "37b29217718b59be8e15c84eda291a08671a13c1",
+  "browser": "159.0.8154.113",
+  "productionCsp": true,
+  "jsSha256": "5aa90963f65116dc53577471f037f411b6f9b6fe051814b92020673efb8340be",
+  "migration": {
+    "from": "efa0c86fc1a2a28532d80dd232f59eac4543e86d",
+    "checks": [
+      {
+        "scenario": "old-profile-upgrade",
+        "status": "passed"
+      },
+      {
+        "scenario": "interrupted-identical-cleanup",
+        "status": "passed"
+      },
+      {
+        "scenario": "encrypted-cold-reload",
+        "status": "passed"
+      },
+      {
+        "scenario": "open-old-tab-cannot-credit",
+        "status": "passed"
+      },
+      {
+        "scenario": "reopened-old-client-refused",
+        "status": "passed"
+      },
+      {
+        "scenario": "divergent-credits-preserved-after-reload",
+        "status": "passed"
+      },
+      {
+        "scenario": "native-conditional-cleanup-preserves-new-write",
+        "status": "passed"
+      },
+      {
+        "scenario": "uncooperative-old-tab-blocks-upgrade-safely",
+        "status": "passed"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "mint": "https://testnut.cashu.space",
+      "httpStatus": 200,
+      "version": "cdk-mintd/0.18.7",
+      "nut07": true,
+      "nut14": true,
+      "nut17": true
+    },
+    {
+      "mint": "https://testnut.cashudevkit.org",
+      "httpStatus": 200,
+      "version": "cdk-mintd/0.18.0",
+      "nut07": true,
+      "nut14": true,
+      "nut17": true
+    }
+  ],
+  "validations": {
+    "distinctMints": true,
+    "websocketNotificationsRequired": true,
+    "exactThreeMessages": true,
+    "bothLegsSpent": true,
+    "balanceDeltas": true,
+    "reloadPersistence": true,
+    "publicSignaturesAndAcknowledgements": true,
+    "filledOrderAbsent": true
+  },
+  "swaps": [
+    {
+      "side": "sell",
+      "takeToFilledMs": 14880,
+      "websocket": [
+        {
+          "mint": "https://testnut.cashu.space",
+          "outcome": "spent",
+          "proofCount": 3,
+          "updates": 6
+        },
+        {
+          "mint": "https://testnut.cashudevkit.org",
+          "outcome": "spent",
+          "proofCount": 2,
+          "updates": 6
+        }
+      ],
+      "inbox": "wss://budabit.nostr1.com",
+      "inboxAcks": 3,
+      "publicOrders": [
+        {
+          "id": "19651538cf18ee9fb4ecf2522dd4d06c44fe1287edba09e2f5bb91fdefc10476",
+          "acks": [
+            "wss://nos.lol",
+            "wss://relay.primal.net",
+            "wss://offchain.pub"
+          ]
+        },
+        {
+          "id": "a7085c0e1143407914d09e2740ea6e87be8370acad8d1acfcb49e70095d26454",
+          "acks": [
+            "wss://nos.lol",
+            "wss://relay.primal.net",
+            "wss://offchain.pub"
+          ]
+        },
+        {
+          "id": "6d5a132d0dbbb012c239ada2356a5cf05bf7bfc4b56ec463c2e122c10423c4d8",
+          "acks": [
+            "wss://nos.lol",
+            "wss://relay.primal.net",
+            "wss://offchain.pub"
+          ]
+        }
+      ]
+    },
+    {
+      "side": "buy",
+      "takeToFilledMs": 14273,
+      "websocket": [
+        {
+          "mint": "https://testnut.cashudevkit.org",
+          "outcome": "spent",
+          "proofCount": 2,
+          "updates": 6
+        },
+        {
+          "mint": "https://testnut.cashu.space",
+          "outcome": "spent",
+          "proofCount": 3,
+          "updates": 6
+        }
+      ],
+      "inbox": "wss://budabit.nostr1.com",
+      "inboxAcks": 3,
+      "publicOrders": [
+        {
+          "id": "ab2db3606fcdf65b78ee276dacd4110a395d37a553cc9b1de9f59373e5737461",
+          "acks": [
+            "wss://nos.lol",
+            "wss://relay.primal.net",
+            "wss://offchain.pub"
+          ]
+        },
+        {
+          "id": "4616c502bf92f8f101f4bd745d8cb482d0791284baf398eed1905b6516deba1f",
+          "acks": [
+            "wss://nos.lol",
+            "wss://relay.primal.net",
+            "wss://offchain.pub"
+          ]
+        },
+        {
+          "id": "e9f6d9ae3cdfc69e5aaacbe6a04fdc57c806c8013e764c672d1c13e8eacef4fe",
+          "acks": [
+            "wss://nos.lol",
+            "wss://relay.primal.net",
+            "wss://offchain.pub"
+          ]
+        }
+      ]
+    }
+  ]
+}
