@@ -1,6 +1,12 @@
 # Granola verification
 
-[Open the four user-flow statecharts](flows/README.md).
+Download the [offline statechart viewer](statecharts.html) and open it in a
+browser. Choose **Order retries**, select **Late ACK** or **Full cache**, then
+**Compare before** to see the same race before the fix. Every model includes
+its TLC report, Mermaid diagram and downloadable SVG.
+
+[Regenerate the viewer](../../scripts/verification/statecharts/README.md)
+or [browse the four user flows](flows/README.md).
 
 The [order retry check](order-retry.md) covers cancellation during an
 outstanding query, after selection and during connection setup, with room

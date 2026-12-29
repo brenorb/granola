@@ -1,0 +1,86 @@
+{
+  "OrderRetry": [
+    "Order retries",
+    "A canceled order must stay canceled",
+    "An acknowledgement (ACK) invalidates the outstanding retry even when the cache is full. The service checks before handing off, then each relay connection checks again before writing.",
+    "One service, two revisions, an empty reply and a representative connection. The drawing omits terminal self-loops. Restart, policy changes and an event already sent are outside this guarantee."
+  ],
+  "History": [
+    "Before the fix",
+    "How a stale order escaped",
+    "Both red endpoints are historical failures. NoOvertakenSend failed after a late acknowledgement with room in the cache. NoForgottenCancellation failed when the full cache dropped the acknowledgement.",
+    "Archived pstack output from the original reproduction. See the TLC report for both numbered paths. It ends at dispatch, with no claim about relay acceptance or lost funds."
+  ],
+  "Orders": [
+    "Order history",
+    "A stale snapshot cannot undo cancellation",
+    "Once the cancellation is retained, reading an older order leaves the stored revision unchanged. A missing receipt can still trigger a retry.",
+    "The full model allows five signed snapshots. This drawing selects publication, cancellation and reads. It omits reservation, fills, release, expiry, key cleanup and refusal replies. Reads that leave the label unchanged stay hidden."
+  ],
+  "FundWallet": [
+    "Fund wallet",
+    "When is a deposit safe to show?",
+    "The mint can issue proofs before the browser saves them. Recovery restores the same outputs. Wallet credit and the proofs commit together.",
+    "One quote and one browser. Terminal self-loops and internal distinctions between equivalent screens are hidden. Mint availability and storage durability are assumed."
+  ],
+  "PostOrder": [
+    "Post an order",
+    "A signed order still needs a receipt",
+    "The interface keeps publication pending until a relay acknowledges. The same distinction matters when canceling.",
+    "One order and an abstract relay response. Terminal self-loops are hidden. Use Order retries for concurrent attempts and cache pressure."
+  ],
+  "TakeOrder": [
+    "Take an order",
+    "Both mints must confirm the spends",
+    "The maker and taker may finish in either order. Neither browser should show Filled before both spends are verified.",
+    "One swap. The diagram groups equivalent screen states and hides terminal waits. It abstracts signatures, fees and actual network delays."
+  ],
+  "RecoverSwap": [
+    "Recover a swap",
+    "Which funds can be returned?",
+    "A refund requires a fresh unspent observation after the safety window. Release follows the wallet credit and reservation expiry.",
+    "One interrupted swap, with maker and taker outcomes combined. The diagram hides terminal waits and merges equivalent checkpoints. Clock accuracy and mint responses are assumptions."
+  ],
+  "Settlement": [
+    "Settlement",
+    "Both spends precede Filled",
+    "The payment spend reveals the witness needed to claim the offer. The maker stages the fill before completing. The taker can finish once both spends are verified.",
+    "The full check includes time, refund guards and release. This view keeps the public and direct completion paths before the clock advances. See Recover a swap for interrupted settlement."
+  ],
+  "Cashu": [
+    "Proofs and credit",
+    "Apply each result once",
+    "The two starting points cover swap operations and deposits. Losing a response after issuance can require restoring outputs. Both paths preserve a single wallet write.",
+    "The chart combines lock, claim and refund operations. It omits proof observation, notification waits and wake-ups, which the full model checks alongside the wallet journal."
+  ],
+  "Messages": [
+    "Private messages",
+    "A retry must use the saved fallback",
+    "If direct delivery fails and discovery succeeds, the new inbox becomes the durable route. Delivery acknowledgement advances the transcript.",
+    "The view merges roles and message numbers. Failed validation keeps the message staged. Unchanged retries and registration details may leave the label unchanged. The acknowledgement is an assumption of the commit step."
+  ],
+  "Storage": [
+    "Wallet writes",
+    "Reject a result based on an old balance",
+    "Recording an announcement receipt can preserve the snapshot. A competing financial commit makes it stale. The wallet rejects that result.",
+    "Four revisions at most. The drawing hides taker binding, maker admission and completion, and writes that do not change the displayed snapshot status."
+  ],
+  "Transport": [
+    "Relay connections",
+    "A stopped listener stays stopped",
+    "A connection that finishes after its listener was stopped is discarded. Reconnection can start a new listener only under a valid probe.",
+    "The full check includes buffer, warmup and backlog queries. This drawing follows probes, authentication, stops and reconnects. Two stops exhaust the model bound."
+  ],
+  "SubscriptionStartup": [
+    "Relay startup",
+    "Wait for both starts before cleanup",
+    "If one relay fails, cleanup waits for the other attempt to finish. It can then close acquired connections and clear the authentication key.",
+    "Two concurrent starts. The view merges which relay finished first and hides terminal self-loops. It does not model more relays or unbounded timeouts."
+  ],
+  "Browser": [
+    "Book refresh",
+    "A refresh during a read schedules another pass",
+    "If another request arrives during a successful read, the browser schedules a follow-up. A failed read can leave the last good book visible.",
+    "The full model includes browser startup, maker resync, trade ownership and peer waits. The drawing selects refresh actions with at most three requests and groups repeat requests."
+  ]
+}
