@@ -3,7 +3,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 import { createInboxList, probeInboxRelayLive } from "../src/nostr/inbox.js";
 import { NostrToolsInboxRelayPort } from "../src/nostr/inbox-relay.js";
 
-const relay = "wss://auth.nostr1.com";
+import { TRADE_INBOX_RELAY as relay } from "../src/browser/trade-runtime.js";
 const now = Math.floor(Date.now() / 1000);
 const recipientKey = generateSecretKey();
 const senderKey = generateSecretKey();

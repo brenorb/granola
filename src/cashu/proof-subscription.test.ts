@@ -1,6 +1,9 @@
 import { CheckStateEnum, hashToCurve, type Proof, type ProofState, type Wallet } from "@cashu/cashu-ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitForProofsSpent } from "./proof-subscription.js";
+import { TEST_MARKET } from "../api/order-api.js";
+import { TRADE_INBOX_RELAY } from "../browser/trade-runtime.js";
+import { LOCAL_MESH_RELAY, PUBLIC_RELAYS } from "../nostr/relay.js";
 import html from "../../index.html?raw";
 
 function harness(supported = true) {
@@ -28,14 +31,23 @@ function harness(supported = true) {
 }
 
 describe("proof-state subscription wakeup", () => {
-  it("permits both configured test mint WebSockets under the production CSP", () => {
+  it("limits CSP connections to the app, local mesh and configured HTTPS/WSS pairs", () => {
     const shell = new DOMParser().parseFromString(html, "text/html");
     const policy = shell.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute("content")!;
     const connect = policy.split(";").find(part => part.trim().startsWith("connect-src "))!.trim().split(/\s+/);
-    for (const mint of ["testnut.cashu.space", "testnut.cashudevkit.org"]) {
-      expect(connect).toContain(`https://${mint}`);
-      expect(connect).toContain(`wss://${mint}`);
+    const allowed = new Set(["'self'", LOCAL_MESH_RELAY]);
+    for (const mint of [TEST_MARKET.baseMint, TEST_MARKET.quoteMint]) {
+      expect(mint).toMatch(/^https:\/\//);
+      allowed.add(new URL(mint).origin);
+      allowed.add(new URL(mint).origin.replace(/^https:/, "wss:"));
     }
+    for (const relay of [...PUBLIC_RELAYS, TRADE_INBOX_RELAY]) {
+      if (relay === LOCAL_MESH_RELAY) continue;
+      expect(relay).toMatch(/^wss:\/\//);
+      allowed.add(new URL(relay).origin);
+      allowed.add(new URL(relay).origin.replace(/^wss:/, "https:"));
+    }
+    expect(connect.slice(1).sort()).toEqual([...allowed].sort());
   });
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
