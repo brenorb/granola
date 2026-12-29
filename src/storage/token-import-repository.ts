@@ -1,7 +1,7 @@
 import type { PreparedTokenReceive } from "../cashu/client.js";
 import { canonicalJson } from "../core/canonical-json.js";
 import { withSharedLock } from "../core/lock.js";
-import { addProofs, createEmptyWallet, type WalletState } from "../core/wallet.js";
+import { addProofs, createEmptyWallet, normalizeMintUrl, type WalletState } from "../core/wallet.js";
 import { RESOURCE_LIMITS, ResourceLimitError, boundedJsonBytes, boundedTextBytes } from "../core/resource-limits.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
 import type { AtomicStorageDriver, WalletRepository } from "./wallet-repository.js";
@@ -78,8 +78,9 @@ export class TokenImportRepository {
         throw new Error("Token import storage is corrupt");
       }
       addProofs(createEmptyWallet(), inputs);
+      const mintUrl = normalizeMintUrl(inputs.mintUrl);
       const allocated = new Set((await new ProofReservationRepository(this.driver).load()).reservations
-        .map(item => item.proofSecret));
+        .filter(item => item.mintUrl === mintUrl).map(item => item.proofSecret));
       if (inputs.proofs.some(proof => allocated.has(proof.secret))) {
         throw new Error("Selected proof is already reserved");
       }

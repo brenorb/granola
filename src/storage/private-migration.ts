@@ -10,23 +10,36 @@ export function samePrivateValue(left: unknown, right: unknown): boolean {
 }
 
 /** Caller holds the store mutation lock. Never delete the last readable copy. */
+export function loadPrivateValue<T>(
+  encrypted: StorageDriver,
+  legacy: StorageDriver | null,
+  key: string,
+  validate: (value: unknown) => asserts value is T
+): Promise<T | undefined>;
+export function loadPrivateValue(
+  encrypted: StorageDriver,
+  legacy: StorageDriver | null,
+  key: string,
+  validate: (value: unknown, source: "legacy" | "encrypted") => void | Promise<void>
+): Promise<unknown>;
 export async function loadPrivateValue(
   encrypted: StorageDriver,
   legacy: StorageDriver | null,
   key: string,
-  validate: (value: unknown) => void
+  validate: (value: unknown, source: "legacy" | "encrypted") => void | Promise<void>
 ): Promise<unknown> {
   let value = await encrypted.get(key);
   if (value === undefined || value === null) {
     const plaintext = await legacy?.get(key);
     if (plaintext === undefined || plaintext === null) return undefined;
-    validate(plaintext);
+    await validate(plaintext, "legacy");
     await encrypted.set(key, plaintext);
     value = await encrypted.get(key);
-    validate(value);
+    await validate(value, "encrypted");
     if (!samePrivateValue(value, plaintext)) throw new Error("Private storage migration verification failed");
+  } else {
+    await validate(value, "encrypted");
   }
-  validate(value);
   // Also finishes cleanup after a crash between durable ciphertext and deletion.
   if (legacy && await legacy.get(key) !== undefined) {
     if (!legacy.deleteIfUnchanged) throw new Error("Private storage migration requires atomic cleanup");

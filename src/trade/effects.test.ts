@@ -1219,6 +1219,7 @@ describe("GranolaCoordinatorEffects", () => {
     expect(reconciled.privateState.cashuOperation?.status).toBe("wallet_applied");
     expect(reservations.release).toHaveBeenCalledWith(4, {
       sessionId: prepared.sessionId,
+      mintUrl: preparedOperation().mintUrl,
       proofSecrets: preparedOperation().spentSecrets
     });
   });
@@ -1292,7 +1293,8 @@ describe("GranolaCoordinatorEffects", () => {
       const cancelled = await effects.performExternal(externalInput({ kind: "recover_cashu_operation" }, recovered));
       expect(cancelled.privateState.recoveryOperation?.cancelled).toBe(true);
       expect(reservations.release).toHaveBeenCalledWith(0, {
-        sessionId: current.sessionId, proofSecrets: current.privateState.cashuOperation!.artifact.spentSecrets
+        sessionId: current.sessionId, mintUrl: current.privateState.cashuOperation!.artifact.mintUrl,
+        proofSecrets: current.privateState.cashuOperation!.artifact.spentSecrets
       });
     }
     expect(cashu.completeOutgoingLock).not.toHaveBeenCalled();

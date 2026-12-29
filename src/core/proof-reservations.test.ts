@@ -79,7 +79,7 @@ describe("proof reservations", () => {
       reservedAt: 1_800_000_000
     })).toThrow(/partial/i);
     expect(() => releaseProofReservations(once, {
-      sessionId: sessionA,
+      mintUrl: "https://mint.example", sessionId: sessionA,
       proofSecrets: ["synthetic-proof-a", "synthetic-proof-b"]
     })).toThrow(/partial/i);
   });
@@ -93,21 +93,30 @@ describe("proof reservations", () => {
       reservedAt: 1_800_000_000
     });
     expect(() => releaseProofReservations(reserved, {
-      sessionId: sessionB,
+      mintUrl: "https://mint.example", sessionId: sessionB,
       proofSecrets: ["synthetic-proof-a"]
     })).toThrow(/another session/i);
 
     const released = releaseProofReservations(reserved, {
-      sessionId: sessionA,
+      mintUrl: "https://mint.example", sessionId: sessionA,
       proofSecrets: ["synthetic-proof-a"]
     });
     const replayed = releaseProofReservations(released, {
-      sessionId: sessionA,
+      mintUrl: "https://mint.example", sessionId: sessionA,
       proofSecrets: ["synthetic-proof-a"]
     });
     expect(released.revision).toBe(2);
     expect(released.reservations).toEqual([]);
     expect(replayed).toBe(released);
+  });
+
+  it("leaves another issuer's matching secret available", () => {
+    const selection = { mintUrl: "https://mint.example", unit: "sat", proofSecrets: ["synthetic-proof-a"] };
+    const other = reserveProofs(createEmptyProofReservations(), {
+      ...selection, sessionId: sessionB, mintUrl: "https://other.example", reservedAt: 1
+    });
+    assertProofSelectionUnreserved(wallet(), other, selection);
+    expect(unreservedPocket(wallet(), other, selection.mintUrl, selection.unit).proofs).toHaveLength(2);
   });
 
   it("rejects a selected reserved proof and produces a pocket that excludes reservations", () => {

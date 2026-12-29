@@ -27,6 +27,7 @@ export interface ReserveProofsInput {
 }
 
 export interface ReleaseProofReservationsInput {
+  mintUrl: string;
   sessionId: string;
   proofSecrets: string[];
 }
@@ -96,7 +97,8 @@ export function reserveProofs(
   const normalizedUnit = unit(input.unit);
   const reservedAt = safeTimestamp(input.reservedAt);
   const secrets = proofSecrets(input.proofSecrets);
-  const bySecret = new Map(state.reservations.map((item) => [item.proofSecret, item]));
+  const bySecret = new Map(state.reservations.filter(item => item.mintUrl === mintUrl)
+    .map((item) => [item.proofSecret, item]));
   const present = secrets
     .map((secret) => bySecret.get(secret))
     .filter((item): item is ProofReservation => item !== undefined);
@@ -134,8 +136,10 @@ export function releaseProofReservations(
   input: ReleaseProofReservationsInput
 ): ProofReservationState {
   const owner = sessionId(input.sessionId);
+  const mintUrl = normalizeMintUrl(input.mintUrl);
   const secrets = proofSecrets(input.proofSecrets);
-  const bySecret = new Map(state.reservations.map((item) => [item.proofSecret, item]));
+  const bySecret = new Map(state.reservations.filter(item => item.mintUrl === mintUrl)
+    .map((item) => [item.proofSecret, item]));
   const present = secrets
     .map((secret) => bySecret.get(secret))
     .filter((item): item is ProofReservation => item !== undefined);
@@ -151,7 +155,7 @@ export function releaseProofReservations(
   return {
     version: 1,
     revision: state.revision + 1,
-    reservations: state.reservations.filter((item) => !released.has(item.proofSecret))
+    reservations: state.reservations.filter((item) => item.mintUrl !== mintUrl || !released.has(item.proofSecret))
   };
 }
 
@@ -168,7 +172,8 @@ export function assertProofSelectionUnreserved(
   );
   if (!pocket) throw new Error("Selected proof pocket is not in the wallet");
   const walletSecrets = new Set(pocket.proofs.map((proof) => proof.secret));
-  const reserved = new Set(reservations.reservations.map((item) => item.proofSecret));
+  const reserved = new Set(reservations.reservations.filter(item => item.mintUrl === mintUrl)
+    .map((item) => item.proofSecret));
   for (const secret of secrets) {
     if (!walletSecrets.has(secret)) throw new Error("Selected proof is not in the wallet pocket");
     if (reserved.has(secret)) throw new Error("Selected proof is already reserved");
@@ -187,7 +192,8 @@ export function unreservedPocket(
     (item) => item.mintUrl === mintUrl && item.unit === normalizedUnit
   );
   if (!pocket) throw new Error("Wallet pocket is not available");
-  const reserved = new Set(reservations.reservations.map((item) => item.proofSecret));
+  const reserved = new Set(reservations.reservations.filter(item => item.mintUrl === mintUrl)
+    .map((item) => item.proofSecret));
   const proofs = pocket.proofs
     .filter((proof) => !reserved.has(proof.secret))
     .map((proof) => structuredClone(proof));

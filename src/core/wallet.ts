@@ -77,6 +77,19 @@ function validateProof(proof: StoredProof): void {
   }
 }
 
+// An encoder may omit DLEQ. Keep the durable evidence and reject conflicting
+// metadata when both copies carry it. This only compares already accepted proofs.
+export function sameProof(left: StoredProof, right: StoredProof): boolean {
+  const { dleq: a, ...first } = left;
+  const { dleq: b, ...second } = right;
+  return canonicalJson(first) === canonicalJson(second) &&
+    (a === undefined || b === undefined || canonicalJson(a) === canonicalJson(b));
+}
+
+function signedBearer(proof: StoredProof): string {
+  return JSON.stringify([proof.secret, proof.C]);
+}
+
 export function assertWalletState(value: unknown): asserts value is WalletState {
   if (!value || typeof value !== "object") {
     throw new Error("Wallet storage is corrupt");
@@ -92,7 +105,8 @@ export function assertWalletState(value: unknown): asserts value is WalletState 
     throw new Error("Wallet storage has invalid pockets");
   }
   const pockets = new Set<string>();
-  const secrets = new Set<string>();
+  const byMint = new Map<string, Set<string>>();
+  const bearers = new Set<string>();
   for (const pocket of candidate.pockets) {
     if (
       !pocket ||
@@ -108,6 +122,8 @@ export function assertWalletState(value: unknown): asserts value is WalletState 
       throw new Error("Wallet storage has non-canonical or duplicate pockets");
     }
     pockets.add(identity);
+    const secrets = byMint.get(pocket.mintUrl) ?? new Set<string>();
+    byMint.set(pocket.mintUrl, secrets);
     for (const proof of pocket.proofs) {
       if (
         !proof ||
@@ -115,11 +131,13 @@ export function assertWalletState(value: unknown): asserts value is WalletState 
         !POSITIVE_INTEGER_TEXT.test(proof.amount) ||
         typeof proof.id !== "string" ||
         typeof proof.secret !== "string" ||
-        typeof proof.C !== "string" || !proof.id || !proof.secret || !proof.C || secrets.has(proof.secret)
+        typeof proof.C !== "string" || !proof.id || !proof.secret || !proof.C ||
+        secrets.has(proof.secret) || bearers.has(signedBearer(proof))
       ) {
         throw new Error("Wallet storage has an invalid or duplicate proof");
       }
       secrets.add(proof.secret);
+      bearers.add(signedBearer(proof));
     }
   }
 }
@@ -143,17 +161,26 @@ export function addProofs(
   const currentProofs = pocketIndex >= 0
     ? state.pockets[pocketIndex]?.proofs ?? []
     : [];
-  const seen = new Map(state.pockets.flatMap(pocket => pocket.proofs.map(proof =>
-    [proof.secret, { proof, mintUrl: pocket.mintUrl, unit: pocket.unit }] as const)));
+  const seen = new Map<string, { proof: StoredProof; unit: string }>();
+  const otherBearers = new Set<string>();
+  for (const pocket of state.pockets) {
+    for (const proof of pocket.proofs) {
+      if (pocket.mintUrl === mintUrl) seen.set(proof.secret, { proof, unit: pocket.unit });
+      else otherBearers.add(signedBearer(proof));
+    }
+  }
   const additions = input.proofs.filter((item) => {
+    if (otherBearers.has(signedBearer(item))) {
+      throw new Error("Wallet proof already exists in a different pocket");
+    }
     const existing = seen.get(item.secret);
     if (existing) {
-      if (existing.mintUrl !== mintUrl || existing.unit !== unit || canonicalJson(existing.proof) !== canonicalJson(item)) {
+      if (existing.unit !== unit || !sameProof(existing.proof, item)) {
         throw new Error("Wallet proof secret has conflicting data or pocket identity");
       }
       return false;
     }
-    seen.set(item.secret, { proof: item, mintUrl, unit });
+    seen.set(item.secret, { proof: item, unit });
     return true;
   });
 

@@ -76,9 +76,12 @@ describe("wallet repository", () => {
     expect(JSON.stringify(await driver.get("granola-wallet.data.granola.wallet.v1"))).not.toContain("offline-encrypted-wallet-marker");
   });
 
-  it("rejects stale direct saves instead of overwriting a concurrent credit", async () => {
+  it.each([true, false])("rejects stale saves through separate connections (unkeyed adapters=%s)", async unkeyed => {
     const driver = new MemoryStorageDriver();
-    const repositories = [new WalletRepository(driver), new WalletRepository(driver)];
+    const connect = () => new WalletRepository(unkeyed ? {
+      get: driver.get.bind(driver), set: driver.set.bind(driver), delete: driver.delete.bind(driver)
+    } : driver);
+    const repositories = [connect(), connect()];
     const inputs = await Promise.all(repositories.map(repository => repository.load()));
     const states = inputs.map((state, index) => addProofs(state, {
       mintUrl: "https://mint.test", unit: "sat",

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { StoredProof, WalletState } from "../core/wallet.js";
 import {
+  removeCreditedTokenInputs,
   reconcileExactProofOutputs,
   reconcileProofReplacement
 } from "./wallet-reconcile.js";
@@ -19,6 +20,27 @@ function wallet(proofs: StoredProof[]): WalletState {
 }
 
 describe("trade wallet reconciliation", () => {
+  it("reconciles independent issuers and removes only the credited mint's input", () => {
+    const first = wallet([proof("shared")]);
+    const second = { mintUrl: "https://other.example", unit: "sat",
+      proofs: [{ ...proof("shared"), id: "other-keyset", C: "other-point" }] };
+    const both = reconcileExactProofOutputs(first, second);
+    expect(reconcileExactProofOutputs(both, second)).toBe(both);
+    const remaining = removeCreditedTokenInputs(both, second);
+    expect(remaining.pockets).toEqual(first.pockets);
+    expect(removeCreditedTokenInputs(remaining, second)).toBe(remaining);
+  });
+
+  it("retains optional metadata on exact replay and refuses conflicting evidence", () => {
+    const original = proof("offline");
+    const state = wallet([{ ...original, dleq: { marker: 1 } }]);
+    const retry = { ...state.pockets[0]!, proofs: [original] };
+    expect(reconcileExactProofOutputs(state, retry)).toBe(state);
+    expect(reconcileProofReplacement(state, { ...retry, spentSecrets: ["old"] })).toBe(state);
+    expect(() => reconcileExactProofOutputs(state, { ...retry,
+      proofs: [{ ...original, dleq: { marker: 2 } }] })).toThrow(/conflict/);
+  });
+
   it("replaces the prepared inputs with returned change exactly once", () => {
     const first = reconcileProofReplacement(wallet([proof("spent-a", "8"), proof("keep", "2")]), {
       mintUrl: "https://mint.example",

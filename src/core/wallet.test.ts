@@ -35,6 +35,21 @@ describe("wallet domain", () => {
     expect(getWalletView(state).balances[0]?.amount).toBe("8");
   });
 
+  it("preserves stored evidence across token encodings and isolates issuers", () => {
+    const bare = proof(8, "keyset", "shared");
+    const a = { mintUrl: "https://a.example", unit: "sat", proofs: [bare] };
+    const annotated = { ...a, proofs: [{ ...bare, dleq: { marker: 1 } }] };
+    const stored = addProofs(createEmptyWallet(), annotated);
+    expect(addProofs(stored, a)).toBe(stored);
+    const plain = addProofs(createEmptyWallet(), a);
+    expect(addProofs(plain, annotated)).toBe(plain);
+    const b = { ...a, mintUrl: "https://b.example", proofs: [{ ...bare, C: "other-point" }] };
+    const both = addProofs(stored, b);
+    expect(getWalletView(both).balances[0]).toMatchObject({ amount: "16", mintCount: 2 });
+    expect(() => addProofs(both, { ...b, mintUrl: a.mintUrl + "/", unit: "usd",
+      proofs: [{ ...bare, C: "another-point" }] })).toThrow(/conflicting/);
+  });
+
   it("groups balances by unit and mint without converting currencies", () => {
     let state = createEmptyWallet();
     state = addProofs(state, {

@@ -16,6 +16,10 @@ import { pendingImportReservations } from "./token-import-state.js";
 const PROOF_RESERVATIONS_KEY = "granola.proof-reservations.v1";
 const SESSION_ID = /^[0-9a-f]{64}$/;
 
+function reservationKey(item: { mintUrl: string; proofSecret: string }): string {
+  return JSON.stringify([item.mintUrl, item.proofSecret]);
+}
+
 function assertState(value: unknown): asserts value is ProofReservationState {
   if (!value || typeof value !== "object") {
     throw new Error("Proof reservation storage is corrupt");
@@ -35,7 +39,7 @@ function assertState(value: unknown): asserts value is ProofReservationState {
       !item ||
       typeof item.proofSecret !== "string" ||
       !item.proofSecret ||
-      seen.has(item.proofSecret) ||
+      seen.has(reservationKey(item)) ||
       typeof item.sessionId !== "string" ||
       !SESSION_ID.test(item.sessionId) ||
       typeof item.mintUrl !== "string" ||
@@ -55,7 +59,7 @@ function assertState(value: unknown): asserts value is ProofReservationState {
     if (normalized !== item.mintUrl) {
       throw new Error("Proof reservation storage is corrupt");
     }
-    seen.add(item.proofSecret);
+    seen.add(reservationKey(item));
   }
 }
 
@@ -75,10 +79,10 @@ export class ProofReservationRepository {
   }
 
   private async withImports(state: ProofReservationState): Promise<ProofReservationState> {
-    const allocated = new Set(state.reservations.map(item => item.proofSecret));
+    const allocated = new Set(state.reservations.map(reservationKey));
     const imports = (await pendingImportReservations(this.driver)).filter(item => {
-      if (allocated.has(item.proofSecret)) return false;
-      allocated.add(item.proofSecret);
+      if (allocated.has(reservationKey(item))) return false;
+      allocated.add(reservationKey(item));
       return true;
     });
     // Legacy overlapping allocations stay recoverable; neither journal is discarded.
@@ -88,7 +92,6 @@ export class ProofReservationRepository {
   private async loadUnlocked(): Promise<ProofReservationState> {
     const stored = await loadPrivateValue(this.encrypted, this.driver, PROOF_RESERVATIONS_KEY, assertState);
     if (stored === undefined || stored === null) return createEmptyProofReservations();
-    assertState(stored);
     return structuredClone(stored);
   }
 
@@ -97,7 +100,9 @@ export class ProofReservationRepository {
     input: ReserveProofsInput
   ): Promise<ProofReservationState> {
     return withStorageLock(this.driver, "bearer-input-allocation", async () => {
-      const pending = new Set((await pendingImportReservations(this.driver)).map(item => item.proofSecret));
+      const mintUrl = normalizeMintUrl(input.mintUrl);
+      const pending = new Set((await pendingImportReservations(this.driver))
+        .filter(item => item.mintUrl === mintUrl).map(item => item.proofSecret));
       if (input.proofSecrets.some(secret => pending.has(secret))) {
         throw new Error("Selected proof is already reserved");
       }

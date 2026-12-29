@@ -4,11 +4,9 @@ Baseline: `efa0c86`. The original 28-row audit is in
 `output/invariant-audit/report.md`. This ledger tracks implementation and regression
 evidence; a passing suite alone does not close an item.
 
-**Current merge status: blocked.** The historical "Fixed" rows record implemented
-guards, not complete release validation. Live cross-mint settlement and mint
-WebSocket notifications remain unverified on this branch. Review also reopened
-I13/I14 for custom-adapter coordination and proof-identity defects; these are
-separate from the first policy-correction batch and remain unresolved.
+**Release validation in progress.** The December 7 evidence below is historical.
+The reopened wallet findings have regression coverage. Validate settlement
+and both mint WebSocket notifications in Chrome on the integration build.
 
 | ID | Status | Implementation and evidence |
 | --- | --- | --- |
@@ -24,8 +22,8 @@ separate from the first policy-correction batch and remain unresolved.
 | I10 | Fixed | Explicit admission/redemption validation separates active output issuance from old input redemption. Rotation regression covers claim/refund preparation, spend observation, and rejection of new inactive-keyset admission. |
 | I11 | Fixed | Shared maker ownership predicate releases only no-funds frozen attempts; admission and busy responses agree. Reload regressions accept a fresh taker after no-funds failure and reject one while a lock remains. |
 | I12 | Fixed | Browser mutations fail before entering protected work when native Web Locks are absent; the local queue is limited to non-browser hosts. Regression proves wallet, outbox and session writes never enter the unsafe fallback. |
-| I13 | Reopened | Built-in drivers coordinate wallet operations and revisions, but custom adapters can omit coordinationKey and receive independent locks. A local reproduction accepted two concurrent writes and retained one credit. The shared identity requirement needs enforcement. |
-| I14 | Reopened | Global secret uniqueness incorrectly rejects independent issuers sharing a secret. Whole-object equality also rejects the same bearer proof when optional DLEQ metadata is omitted. Both defects were reproduced locally; mint-scoped identity and metadata-aware idempotency remain to fix. |
+| I13 | Fixed | Separate unkeyed adapters share a conservative lock per resource. Two concurrent saves previously both succeeded and lost a credit. The repository test requires one revision conflict and a preserved credit. Use one coordination key consistently across connections for independent stores. |
+| I14 | Fixed | Independent mints may issue distinct proofs with matching secrets. Wallet, recovery, reservations and import tests cover issuer isolation across reload and retry. An identical signed bearer cannot move to another pocket. Missing optional DLEQ is tolerated on replay. Conflicting evidence fails closed. |
 | I15 | Fixed | Financial terms, side, authority and local keys are immutable; only authenticated acceptance may update the bounded plan. Load checks arithmetic, independent identities and local participant/HTLC key bindings. Seven mutation cases plus restored-key mismatch regressions; happy-path integration covers valid negotiation. |
 | I16 | Fixed | Filled snapshots require both matching mint spends, settled choreography and reconciled journals. Save/load and public-view regressions reject an announced but unevidenced fill; evidenced recovery completion still persists. |
 | I17 | Fixed | Wallet proofs, mint issuance quotes/preparation, reservation secrets and maker order keys now use AES-GCM like trade/import journals. Reads migrate under store locks, verify durable decrypt/readback in JSON's representation (including optional undefined fields), then delete legacy plaintext; interrupted cleanup resumes. Wallet/receipt atomic commits still use one raw transaction. Store-specific and interrupted-migration regressions. |

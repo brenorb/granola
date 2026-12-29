@@ -2,6 +2,7 @@ import type { PreparedTokenReceive } from "../cashu/client.js";
 import { tokenImportInputs } from "../cashu/import-inputs.js";
 import type { ProofReservation } from "../core/proof-reservations.js";
 import { EncryptedStorageDriver } from "./encrypted-storage.js";
+import { normalizeMintUrl } from "../core/wallet.js";
 import type { StorageDriver } from "./wallet-repository.js";
 
 export const IMPORTS_KEY = "granola.token-imports.v1";
@@ -32,6 +33,6 @@ export async function pendingImportReservations(driver: StorageDriver): Promise<
   return (await loadTokenImports(driver)).flatMap(record => record.status === "credited" ? [] :
     tokenImportInputs(record.prepared).proofs.map(proof => ({
       proofSecret: proof.secret, sessionId: record.id,
-      mintUrl: record.prepared.mintUrl, unit: record.prepared.unit, reservedAt: 0
+      mintUrl: normalizeMintUrl(record.prepared.mintUrl), unit: record.prepared.unit, reservedAt: 0
     })));
 }

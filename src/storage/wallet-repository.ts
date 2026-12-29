@@ -7,7 +7,7 @@ import { loadPrivateValue, samePrivateValue } from "./private-migration.js";
 const WALLET_KEY = "granola.wallet.v1";
 
 export interface StorageDriver {
-  /** Same value for every connection to one persistent backing store. */
+  /** Use the same key on all connections to a store, or omit it on all of them. */
   readonly coordinationKey?: string;
   readonly invalidationSignal?: AbortSignal;
   get(key: string): Promise<unknown>;
@@ -54,7 +54,6 @@ export class WalletRepository {
   private async loadUnlocked(): Promise<WalletState> {
     const stored = await loadPrivateValue(this.encrypted, this.driver, WALLET_KEY, assertWalletState);
     if (stored === undefined || stored === null) return createEmptyWallet();
-    assertWalletState(stored);
     return structuredClone(stored);
   }
 
@@ -86,6 +85,7 @@ export class WalletRepository {
 }
 
 export class MemoryStorageDriver implements AtomicStorageDriver {
+  readonly coordinationKey = crypto.randomUUID();
   private readonly values = new Map<string, unknown>();
   private readonly invalidation = new AbortController();
   readonly invalidationSignal = this.invalidation.signal;

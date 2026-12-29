@@ -1879,7 +1879,8 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       await this.withWalletLock(async () => {
         const reservations = await this.reservations.load();
         await this.reservations.release(reservations.revision, {
-          sessionId: session.sessionId, proofSecrets: operation.artifact.spentSecrets
+          sessionId: session.sessionId, mintUrl: operation.artifact.mintUrl,
+          proofSecrets: operation.artifact.spentSecrets
         });
       });
       const next = bump(session, now);
@@ -1959,6 +1960,7 @@ export class GranolaCoordinatorEffects implements CoordinatorEffectPort {
       if (reconciled !== wallet) await this.wallet.save(reconciled);
       await this.reservations.release(reservations.revision, {
         sessionId: session.sessionId,
+        mintUrl: operation.artifact.mintUrl,
         proofSecrets: operation.artifact.spentSecrets
       });
     });

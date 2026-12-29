@@ -2,10 +2,10 @@ import {
   addProofs,
   normalizeMintUrl,
   replaceProofs,
+  sameProof,
   type WalletPocket,
   type WalletState
 } from "../core/wallet.js";
-import { canonicalJson } from "../core/canonical-json.js";
 
 export interface PreparedProofReplacement extends WalletPocket {
   spentSecrets: string[];
@@ -13,20 +13,23 @@ export interface PreparedProofReplacement extends WalletPocket {
 
 /** An import can contain both external inputs and proofs already in this wallet. */
 function ownedTokenInputSecrets(state: WalletState, inputs: WalletPocket): string[] {
-  const spent = new Set(inputs.proofs.map(proof => proof.secret));
+  const mintUrl = normalizeMintUrl(inputs.mintUrl);
+  const owned: string[] = [];
+  const spent = new Map(inputs.proofs.map(proof => [proof.secret, proof]));
   for (const pocket of state.pockets) {
+    if (pocket.mintUrl !== mintUrl) continue;
     for (const proof of pocket.proofs) {
-      if (!spent.has(proof.secret)) continue;
-      const expected = inputs.proofs.find(input => input.secret === proof.secret)!;
+      const expected = spent.get(proof.secret);
+      if (!expected) continue;
       // DLEQ metadata may be omitted by token encoders; bearer identity cannot change.
-      if (pocket.mintUrl !== normalizeMintUrl(inputs.mintUrl) || pocket.unit !== inputs.unit ||
+      if (pocket.unit !== inputs.unit ||
         proof.amount !== expected.amount || proof.id !== expected.id || proof.C !== expected.C) {
         throw new Error("Token input conflicts with durable wallet proof");
       }
+      owned.push(proof.secret);
     }
   }
-  return state.pockets.flatMap(pocket => pocket.proofs)
-    .filter(proof => spent.has(proof.secret)).map(proof => proof.secret);
+  return owned;
 }
 
 export function reconcileTokenImport(
@@ -42,10 +45,6 @@ export function reconcileTokenImport(
 export function removeCreditedTokenInputs(state: WalletState, inputs: WalletPocket): WalletState {
   const owned = ownedTokenInputSecrets(state, inputs);
   return owned.length ? replaceProofs(state, { ...inputs, spentSecrets: owned, proofs: [] }) : state;
-}
-
-function sameProof(left: WalletPocket["proofs"][number], right: WalletPocket["proofs"][number]): boolean {
-  return canonicalJson(left) === canonicalJson(right);
 }
 
 /**
@@ -81,6 +80,7 @@ export function reconcileExactProofOutputs(
     unit: string;
   }>();
   for (const pocket of state.pockets) {
+    if (pocket.mintUrl !== mintUrl) continue;
     for (const proof of pocket.proofs) {
       if (durable.has(proof.secret)) {
         throw new Error("Wallet has duplicate proof secrets");

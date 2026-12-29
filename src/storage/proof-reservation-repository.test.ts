@@ -20,13 +20,28 @@ describe("proof reservation repository", () => {
     proofSecrets: ["synthetic-import-allocation"], reservedAt: 1_800_000_000
   };
 
+  it("keeps same-secret reservations independent through reload and repeated release", async () => {
+    const driver = new MemoryStorageDriver();
+    const repository = new ProofReservationRepository(driver);
+    const other = { ...allocation, mintUrl: "https://other.example" };
+    await repository.reserve(0, allocation);
+    await repository.reserve(1, other);
+    const reopened = new ProofReservationRepository(driver);
+    expect((await reopened.load()).reservations).toHaveLength(2);
+    await reopened.release(2, allocation);
+    await reopened.release(3, allocation);
+    expect((await reopened.load()).reservations.map(item => item.mintUrl)).toEqual([other.mintUrl]);
+    await new TokenImportRepository(driver).savePrepared(sessionA, "synthetic-import-token", prepared());
+    expect((await reopened.load()).reservations).toHaveLength(2);
+  });
+
   it("retains pending-import allocations across reload and cannot release or impersonate them", async () => {
     const driver = new MemoryStorageDriver();
     await new TokenImportRepository(driver).savePrepared(sessionA, "synthetic-import-token", prepared());
     const repository = new ProofReservationRepository(driver);
     expect((await repository.load()).reservations).toHaveLength(1);
     await expect(repository.reserve(0, allocation)).rejects.toThrow("already reserved");
-    await repository.release(0, { sessionId: sessionA, proofSecrets: allocation.proofSecrets });
+    await repository.release(0, { mintUrl: "https://mint.example", sessionId: sessionA, proofSecrets: allocation.proofSecrets });
     expect((await new ProofReservationRepository(driver).load()).reservations).toHaveLength(1);
     await new TokenImportRepository(driver).savePrepared(sessionA, "synthetic-import-token", prepared());
     await expect(new TokenImportRepository(driver).savePrepared(sessionB, "other-import-token", prepared(sessionB)))
@@ -108,11 +123,11 @@ describe("proof reservation repository", () => {
       reservedAt: 1_800_000_000
     });
     const released = await repository.release(replayed.revision, {
-      sessionId: sessionA,
+      mintUrl: "https://mint.example", sessionId: sessionA,
       proofSecrets: ["synthetic-proof-a"]
     });
     const releaseReplay = await repository.release(released.revision, {
-      sessionId: sessionA,
+      mintUrl: "https://mint.example", sessionId: sessionA,
       proofSecrets: ["synthetic-proof-a"]
     });
 
