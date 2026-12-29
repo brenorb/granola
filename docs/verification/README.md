@@ -2,6 +2,12 @@
 
 [Open the four user-flow statecharts](flows/README.md).
 
+The [order retry check](order-retry.md) covers cancellation during an
+outstanding query, after selection and during connection setup, with room
+in the cache and at capacity. Both former stale sends are blocked. CI
+replays them through the API. The earlier orders model below covers
+retained revisions separately.
+
 The project-local skills live under `.cursor/skills`. Each models a subsystem as a finite TLA+ transition system and checks its rules against every reachable state within its bounds. Each skill records its source revision, mappings, and limits.
 
 | Skill | State machines covered | Checked rule | Reachable states |
@@ -14,7 +20,7 @@ The project-local skills live under `.cursor/skills`. Each models a subsystem as
 | [Transport](../../.cursor/skills/verify-granola-transport/SKILL.md) | Probe validity, warm socket and AUTH, reconnect, subscription generation, buffer and backfill | A stopped generation cannot install a late subscription. Concurrent startup drains before cleanup. | 2,388 + 14 |
 | [Browser](../../.cursor/skills/verify-granola-browser/SKILL.md) | Startup, maker resync, runner and peer wait, retained book, refresh coalescing, pending feedback | A successful dirty refresh schedules another pass | 6,794 |
 
-The eight models across seven subsystems pass TLC. The deliberately broken versions produce counterexamples. Implementation tests catch the corresponding mutations. The application suite returned 476 passing tests and seven skipped tests at the December 3 review. TypeScript type-checking passed. The funding change's recorded production build also passed.
+At the December 3 review, the eight models across seven subsystems passed TLC. The deliberately broken versions produced counterexamples. Implementation tests caught the corresponding mutations. The application suite returned 476 passing tests and seven skipped tests. TypeScript type-checking and the funding change's production build passed.
 
 The original [funding model](https://github.com/brenorb/granola/blob/f5368db/docs/verification/flows/fund-wallet/report.md) found that retrying an issued quote could report success without wallet credit. The [updated funding check](flows/fund-wallet/report.md) passes with saved issuance outputs, mint restore, and an atomic local commit. The regression test drives the Cashu client and Granola API through interruptions before issuance, after issuance, and during the local commit.
 
