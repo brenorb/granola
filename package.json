@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "check": "node --import tsx .cursor/skills/verify-granola-order-retry/replay.mjs && vitest run --maxWorkers=4 --allowOnly=false --includeTaskLocation --reporter=default --reporter=./scripts/verification/no-new-skips.mjs && npm run build",
+    "lint:privacy": "vitest run tests/privacy.test.mjs",
     "publish:test-orders": "tsx scripts/publish-test-orders.ts",
     "probe:inbox": "tsx scripts/probe-inbox.ts",
     "benchmark:performance": "tsx scripts/performance-benchmark.ts",
