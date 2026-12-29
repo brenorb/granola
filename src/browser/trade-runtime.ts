@@ -42,7 +42,7 @@ import {
   withTradeSessionStorageLock
 } from "./lock.js";
 
-export const TRADE_INBOX_RELAY = "wss://relay.solife.me";
+export const TRADE_INBOX_RELAY = "wss://budabit.nostr1.com";
 
 type KeyGenerator = () => Uint8Array;
 

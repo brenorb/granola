@@ -11,8 +11,8 @@ import {
 import { NostrToolsInboxRelayPort } from "../src/nostr/inbox-relay.js";
 import { PUBLIC_RELAYS } from "../src/nostr/relay.js";
 import { NostrTradeTransport } from "../src/nostr/trade-transport.js";
-
 import { TRADE_INBOX_RELAY as inboxRelay } from "../src/browser/trade-runtime.js";
+
 const publish = ((globalThis as {
   process?: { argv?: string[] };
 }).process?.argv ?? []).includes("--publish");

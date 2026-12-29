@@ -40,5 +40,11 @@ policy between two identical order reads and check both display and publication.
   Review changes to the checks themselves and any proposed change to a core
   guarantee with Breno.
 
+For inbox changes, run `npm run probe:inbox` with disposable keys. Check that
+ordinary events need no payment or proof of work. Verify recipient readback
+and exclusion of another authenticated key. Confirm delivery with two isolated
+browser wallets in both directions. A single event can pass a relay's
+admission policy by chance.
+
 Release evidence still requires a fresh real-browser settlement and a successful
 mint WebSocket notification under production CSP on the tested revision.
